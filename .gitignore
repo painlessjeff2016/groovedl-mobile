@@ -1,0 +1,10 @@
+.gradle/
+.kotlin/
+**/build/
+local.properties
+*.jks
+*.keystore
+*private-setup*.json
+__pycache__/
+.local-build/
+.signing/

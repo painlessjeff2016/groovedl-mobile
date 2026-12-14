@@ -1,0 +1,4 @@
+<resources>
+    <item name="now_playing_viewport" type="id" />
+    <item name="now_playing_title" type="id" />
+</resources>
