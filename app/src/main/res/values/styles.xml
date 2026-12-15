@@ -5,4 +5,11 @@
         <item name="android:navigationBarColor">#101013</item><item name="android:windowActionModeOverlay">true</item>
         <item name="android:windowBackground">#101013</item>
     </style>
+    <style name="LyricsTheme" parent="AppTheme">
+        <item name="android:windowIsFloating">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsTranslucent">false</item>
+        <item name="android:windowBackground">#101013</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
 </resources>

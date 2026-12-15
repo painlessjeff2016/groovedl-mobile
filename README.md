@@ -142,3 +142,12 @@ Alpha8 validation: 72 JVM tests, 23 Android emulator regression tests and five P
 ## Distribution
 
 Source: [painlessjeff2016/groovedl-mobile](https://github.com/painlessjeff2016/groovedl-mobile). Installable APKs and their update manifests are under [Releases](https://github.com/painlessjeff2016/groovedl-mobile/releases). Alpha releases use the preview channel; enable Preview builds in Settings → App updates. Starting with alpha7, the app can check and download these updates. Future requested builds should be validated and published to this repository with the retained local signing key. Publishing an APK never includes that private key or Eclipse account data.
+
+
+## 0.1.0-alpha9 — a consistent icon and lyrics surface
+
+The coral record-style G launcher icon now matches the app's plum/coral palette. Android adaptive icon masks and Android 13+ themed monochrome icons are supported, with a matching vector fallback. The native vector artwork scales cleanly without additional graphics dependencies.
+
+Lyrics use a dedicated non-floating full-screen theme, removing the old inset dialog frame. A chevron closes the view; album artwork, a separate song/artist header with overflow marquees, and a plum gradient align it with Now Playing. Timed lines retain coral highlighting and following, with more generous typography/spacing and soft scroll-edge fades. The footer uses a compact follow pill alongside subdued source credit. Loading, unavailable, instrumental and retry states use the same visual language. Touching/scrolling still pauses following; the pill returns to the active line. Playback and its persisted session are unaffected by opening or closing lyrics.
+
+Alpha9 validation: 72 JVM checks, nine focused emulator checks and five Python helper tests pass; final Android lint has zero errors. The lyrics UI checks verify a full-width window, no stock grey buttons, manual-scroll/follow switching and dismissal. Native previews of the adaptive icon and lyrics surface were visually inspected using synthetic metadata/lyrics. The final close-chevron revision was rechecked with both lyrics UI tests. The APK retains the existing update signing key. Physical-phone appearance remains to be verified by the user.
