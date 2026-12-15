@@ -30,7 +30,7 @@ Each domain has list, /changes and /sync routes. Mutation fields are key, kind, 
 | favourites | 100 | 200 | 8 KiB | 1 MiB |
 | profiles | 25 | 50 | 32 KiB | 1 MiB |
 | library | 10 | 2 | 8 MiB | 10 MiB |
-| songs | 100 | 200 | 16 KiB | 1 MiB |
+| songs | 100 | 200 | 16 KiB | 2 MiB |
 
 Batch by encoded bytes and count; ten maximum library records cannot fit a single request. Responses need a separately agreed byte budget: two maximum library metadata documents plus envelope exceed 16 MiB. Existing playback/provider response limits must not simply be reused for sync. SQLite stores integer revisions: retain 64-bit precision and treat cursor scopes as independent even if revision values look comparable.
 
@@ -79,3 +79,17 @@ Required later verification: migration preserves 501+ favourites and 501+ playli
 ## Review verification
 
 Compared server README, route validators, transaction/conflict handling, auth, export, import metadata flow and migrations against Android models/storage/history/mix/playback code. Existing server tests were inspected as source, not executed. No Android build or runtime tests were needed for this documentation-only change. No server source, Android runtime source, playback state or local user data was modified.
+
+## v0.8.4 draft review — 2026-12-15
+
+Reviewed server [1d15605](https://github.com/painlessjeff2016/GrooveDL-Server/tree/1d15605a690172c69468887c4ec7fd42944c07ba), including AGENTS.md, the issue #1 response, shared protocol/OpenAPI/capabilities/Android/status documents, example fixture, capability route and regression test source. Ownership boundaries and the explicit draft gate are compatible with Android requirements. **This is not contract acceptance or permission to enable synchronization.**
+
+Corrected the initial review's songs request budget above: the actual route limit is 2 MiB. The server also documents that a library push may return ten large conflict records (roughly 80 MiB before envelope/escaping); response limits remain unresolved. Existing wire semantics summarized earlier remain useful, but future integration must target an agreed version rather than this draft.
+
+Feedback posted directly to server issues:
+
+- [#1 review findings](https://github.com/painlessjeff2016/GrooveDL-Server/issues/1#issuecomment-7733453819): type the discovery response, encode resource-specific constraints, connect fixtures/schema checks to executable API tests, broaden edge-case coverage and define response budgets/error semantics.
+- [#5 profile schema mismatch](https://github.com/painlessjeff2016/GrooveDL-Server/issues/5#issuecomment-7733457590): profile list items must exclude selection records; separately type the active selection and retain both kinds in the journal.
+- [#6 mobile auth coverage](https://github.com/painlessjeff2016/GrooveDL-Server/issues/6#issuecomment-7733459720): document existing own-account device list/revocation endpoints and add auth lifecycle/error fixtures.
+
+Review checks: JSON parsing and local reference resolution succeeded. Ajv 2020 accepted all five supplied fixture payloads. It also accepted six deliberately invalid/incomplete discovery/request payloads (empty capabilities, missing live favourite title, invalid song identity, incomplete playlist, wrong preferences key, deleted selection) and a profile-list selection item, confirming schemas are less restrictive than the implementation. These were JSON Schema checks, not a full OpenAPI semantic validation or live API tests. Rust tests/build were not executed. No server deployment or Android runtime was contacted or changed; all six server issues remain open and live synchronization remains gated.
