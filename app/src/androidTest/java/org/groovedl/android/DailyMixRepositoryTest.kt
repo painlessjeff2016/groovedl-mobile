@@ -38,13 +38,14 @@ class DailyMixRepositoryTest {
         val metadata=original.single().row.mediaItem().mediaMetadata
         assertEquals(true,metadata.isBrowsable);assertEquals(true,metadata.isPlayable)
     }
-    @Test fun todaysMixIsStableUntilExplicitlyRefreshed() {
+    @Test fun todaysMixIsStableAsListeningChangesButFavouritesInvalidateIt() {
         library.toggle("favorites",first)
         val repo=repository();val original=repo.getOrGenerate()
         val second=Row("track","fixture-b","New favourite","Another Artist")
-        library.toggle("favorites",second)
+        library.listened(second,now,30000)
         assertEquals(original,repo.getOrGenerate())
-        val refreshed=repo.getOrGenerate(true)
+        library.toggle("favorites",second)
+        val refreshed=repo.getOrGenerate()
         assertTrue(refreshed.flatMap { it.tracks }.contains(second))
         assertNotNull(repo.find(original.single().row.key))
     }
@@ -78,4 +79,19 @@ class DailyMixRepositoryTest {
         assertEquals(listOf(first),migrated.mixRecent(System.currentTimeMillis()))
         assertTrue(migrated.mixRecent(System.currentTimeMillis()+31*86400000L).isEmpty())
     }
+    @Test fun newFavouriteTrackRegeneratesTodaysCachedMix() {
+        library.toggle("favorites",first);val repo=repository();repo.getOrGenerate()
+        val other=first.copy(id="other-artist",artist="Metallica",title="Another fixture")
+        library.toggle("favorites",other)
+        assertTrue(repo.getOrGenerate().flatMap { it.tracks }.any { it.key==other.key })
+    }
+    @Test fun favouriteArtistCanUseTheirCachedCatalogueWithoutFavouriteSongs() {
+        val cached=DailyMix("cached","Cached",listOf(first.artist),listOf(first,first.copy(id="wrong",artist="Unrelated")))
+        context.getSharedPreferences("daily_mixes",Context.MODE_PRIVATE).edit().putString("snapshots",JSONArray().put(org.json.JSONObject().put("day",day).put("at",now).put("complete",true).put("hadAccount",false).put("mixes",JSONArray().put(cached.json()))).toString()).commit()
+        library.toggle("artists",Row("artist","fixture-artist",first.artist))
+        val repo=repository();assertEquals(listOf(first),repo.getOrGenerate().flatMap { it.tracks })
+        library.toggle("artists",Row("artist","fixture-artist",first.artist))
+        assertTrue(repo.getOrGenerate().isEmpty());assertTrue(repo.cached().isEmpty())
+    }
+
 }

@@ -322,7 +322,8 @@ class MainActivity : ComponentActivity() {
         val note=when {
             mixesLoading->"Finding favourites and deeper cuts for you…"
             mixesError!=null->mixesError!!
-            mixes.isEmpty()->"Listen for a while or save a favourite. Your first mix starts there."
+            mixes.isEmpty()&&(app.dailyMixes.incomplete||app.dailyMixes.lastRefreshIncomplete)->"Songs couldn't load for your favourites. Check your connection/account and refresh."
+            mixes.isEmpty()->"Save favourite songs or artists, or listen for a while. Your first mix starts there."
             app.dailyMixes.incomplete||app.dailyMixes.lastRefreshIncomplete->"Made from your saved music. Some deeper cuts couldn’t load; refresh to retry."
             app.dailyMixes.currentDay!=java.time.LocalDate.now().toString()->"Your last mixes, ready to play. Refresh for today’s rotation."
             else->"Made for you · refreshed daily"
@@ -380,7 +381,10 @@ class MainActivity : ComponentActivity() {
         if(row.kind=="artist") {
             val saved=app.library.list("artists").any { it.key==row.key }
             val actions=horizontal()
-            actions.addView(pill(if(saved)"Favourited"else"Favourite artist",saved) { toggleArtist(row) },LinearLayout.LayoutParams(0,dp(46),1f).apply { rightMargin=dp(8) })
+            actions.addView(pill(if(saved)"Favourited"else"Favourite artist",saved) { toggleArtist(row) }.apply {
+                val heart=PlayerIcon(if(saved)"heartFilled"else"heart",ink).apply { setBounds(0,0,dp(18),dp(18)) }
+                setCompoundDrawablesRelative(heart,null,null,null);compoundDrawablePadding=dp(6)
+            },LinearLayout.LayoutParams(0,dp(46),1f).apply { rightMargin=dp(8) })
             actions.addView(pill("Start artist radio",false) { startRadio(RadioSeed.artist(row)) },LinearLayout.LayoutParams(0,dp(46),1f))
             body.addView(actions,lp(-1,46).apply { topMargin=dp(12);bottomMargin=dp(8) })
         }
@@ -394,7 +398,15 @@ class MainActivity : ComponentActivity() {
         if(page.parent?.kind in setOf("mix","station"))row.addView(pill("Save",false) { savePlaylist() }.apply { contentDescription="Save as playlist" },lp(-2,46))
         else if(page.section=="queue")row.addView(icon("plus","Save as playlist") { savePlaylist() },lp(44,46))
         if(page.parent?.kind=="saved")row.addView(icon("more","Playlist options") { playlistMenu(page.parent!!) },lp(44,46))
-        if(page.parent?.kind=="album") row.addView(icon("heart","Save or remove album") { val added=app.library.toggle("albums",page.parent!!);status.text=if(added)"Album saved to your library." else "Album removed from your library." },lp(48,46))
+        if(page.parent?.kind=="album") {
+            val album=page.parent!!
+            lateinit var button:ImageButton
+            button=icon("heart","Save or remove album") {
+                app.library.toggle("albums",album);bindFavourite(button,"albums",album,"album")
+                status.text=if(button.isSelected)"Album saved to your library."else"Album removed from your library."
+            }
+            bindFavourite(button,"albums",album,"album");row.addView(button,lp(48,46))
+        }
         if(page.section=="queue") row.addView(icon("more","Queue options") { AlertDialog.Builder(this).setItems(arrayOf("Clear queue")) { _,_->controller?.clearMediaItems();page=page.copy(rows=emptyList());renderPage() }.show() },lp(44,46))
         body.addView(row)
     }
@@ -679,6 +691,10 @@ class MainActivity : ComponentActivity() {
         val artist=metadata.artist?.toString().orEmpty()
         val id=player.currentMediaItem?.mediaId.orEmpty()
         val report=QualityExtras.decode(player.sessionExtras,id)
+        val favouriteTrack=currentRow()
+        favouriteButton.isEnabled=favouriteTrack!=null
+        if(favouriteTrack!=null)bindFavourite(favouriteButton,"favorites",favouriteTrack,"favourite")
+        else { favouriteButton.isSelected=false;updateIcon(favouriteButton,"heart",muted,"Add favourite") }
         miniTitle.updateText(title);miniSubtitle.updateText(artist.ifBlank { "Find something to play" })
         miniQuality.updateText(if(report!=null&&report.summary.isNotEmpty())listOf(report.badge.uppercase(Locale.ROOT),report.rateLabel).filter { it.isNotEmpty() }.joinToString(" · ") else "")
         miniQuality.visibility=if(miniQuality.text.isEmpty())View.GONE else View.VISIBLE
@@ -701,8 +717,6 @@ class MainActivity : ComponentActivity() {
             qualityButton.updateText(if(player.playerError!=null)"Playback failed · Tap for details" else if(report!=null&&report.summary.isNotEmpty())"${report.badge}  ·  ${report.summary}" else if(id.isEmpty())"Waiting for audio"else"Preparing audio…")
             if(!dragging){seek.progress=miniProgress.progress;elapsed.updateText(time(position));remaining.updateText("−${time((duration-position).coerceAtLeast(0))}")}
             seek.isEnabled=duration>0&&player.isCurrentMediaItemSeekable
-            val saved=app.library.list("favorites").any { it.key==id }
-            updateIcon(favouriteButton,if(saved)"heartFilled"else"heart",if(saved)accent else muted,if(saved)"Remove favourite"else"Add favourite")
             updateIcon(shuffleButton,"shuffle",if(player.shuffleModeEnabled)accent else muted,if(player.shuffleModeEnabled)"Shuffle on. Turn off"else"Shuffle off. Turn on")
             updateIcon(repeatButton,if(player.repeatMode==Player.REPEAT_MODE_ONE)"repeatOne"else"repeat",if(player.repeatMode!=Player.REPEAT_MODE_OFF)accent else muted,
                 when(player.repeatMode){Player.REPEAT_MODE_ONE->"Repeat one. Turn off";Player.REPEAT_MODE_ALL->"Repeat all. Repeat one";else->"Repeat off. Repeat all"})
@@ -710,6 +724,12 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun TextView.updateText(value:String) { if(text.toString()!=value)text=value }
+    private fun bindFavourite(view:ImageButton,collection:String,row:Row,label:String) {
+        val saved=app.library.list(collection).any { it.key==row.key }
+        view.isSelected=saved;view.imageTintList=null
+        updateIcon(view,if(saved)"heartFilled"else"heart",if(saved)accent else muted,if(saved)"Remove $label"else"Add $label")
+        view.refreshDrawableState();view.invalidate()
+    }
     private fun updateIcon(view:ImageButton,name:String,color:Int,description:String) {
         val state="$name:$color:$description"
         if(view.tag==state)return
@@ -731,7 +751,7 @@ class MainActivity : ComponentActivity() {
         updatePlayer()
         if(page.home&&!mixesLoading&&app.library.tasteRevision.get()!=seenTasteRevision) {
             seenTasteRevision=app.library.tasteRevision.get()
-            if(app.dailyMixes.cached().isEmpty())refreshDailyMixes()
+            refreshDailyMixes()
         }
         handler.postDelayed(this,500)
     } }

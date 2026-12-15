@@ -58,20 +58,38 @@ object DailyMixEngine {
     private fun seeds(favourites: List<Row>, recent: List<Row>, history: List<ListenEvent>, now: Long): List<Row> =
         (favourites+history.filter { it.at in (now-90*DAY)..now && it.heardMs>0 }.sortedByDescending { it.at }.map { it.track }+recent)
             .filter(::usable).distinctBy { it.key }
-    fun preferences(favourites: List<Row>, recent: List<Row>, history: List<ListenEvent>, now: Long): List<ArtistPreference> {
+    fun preferences(favourites: List<Row>, recent: List<Row>, history: List<ListenEvent>, now: Long, favouriteArtists:List<Row> = emptyList()): List<ArtistPreference> {
         val scores=weights(favourites,recent,history,now)
         val names=linkedMapOf<String,String>();val artists=linkedMapOf<String,Double>()
         seeds(favourites,recent,history,now).forEach { row ->
             val key=normalize(row.artist)
             if(key.isNotEmpty()) { names.putIfAbsent(key,row.artist);artists[key]=(artists[key]?:0.0)+(scores[row.key]?:1.0) }
         }
-        return artists.entries.sortedWith(compareByDescending<Map.Entry<String,Double>> { it.value }.thenBy { it.key })
+        val explicit=favouriteArtists.filter { it.kind=="artist"&&normalize(it.title).isNotBlank() }.distinctBy { normalize(it.title) }.take(6)
+        explicit.forEach { row -> val key=normalize(row.title);names[key]=row.title;artists[key]=(artists[key]?:0.0)+12.0 }
+        val ranked=artists.entries.sortedWith(compareByDescending<Map.Entry<String,Double>> { it.value }.thenBy { it.key })
+        val reserved=explicit.map { normalize(it.title) }.toSet()
+        val chosen=(ranked.filter { it.key in reserved }+ranked.filter { it.key !in reserved }).take(12).map { it.key }.toSet()
+        return artists.entries.filter { it.key in chosen }.sortedWith(compareByDescending<Map.Entry<String,Double>> { it.value }.thenBy { it.key })
             .take(12).map { ArtistPreference(names.getValue(it.key),it.value) }
     }
-    fun build(day: String, now: Long, favourites: List<Row>, recent: List<Row>, history: List<ListenEvent>, discoveries: List<Row>, variation: String = ""): List<DailyMix> {
+    fun artistSeeds(rows:List<Row>,day:String,variation:String=""):List<Row> {
+        val artists=rows.filter { it.kind=="artist"&&normalize(it.title).isNotBlank() }.distinctBy { normalize(it.title) }
+        if(artists.size<=6)return artists
+        // Keep the newest explicit choice, rotating the remaining catalogue budget daily.
+        return listOf(artists.first())+artists.drop(1).shuffled(Random((day+variation+artists.joinToString { it.key }).hashCode())).take(5)
+    }
+    fun catalogueArtists(preferences:List<ArtistPreference>,seeds:List<Row>):List<ArtistPreference> {
+        val explicit=seeds.take(2).mapNotNull { seed -> preferences.find { normalize(it.name)==normalize(seed.title) } }
+        return (explicit+preferences).distinctBy { normalize(it.name) }.take(6)
+    }
+    fun tasteKey(tracks:List<Row>,artists:List<Row>):String = MessageDigest.getInstance("SHA-256").digest(
+        ("artist-seeds-v1|"+tracks.map { it.key+":"+normalize(it.artist) }.sorted().joinToString("|")+"|"+artists.map { it.key+":"+normalize(it.title) }.joinToString("|")).toByteArray()
+    ).joinToString(""){"%02x".format(it.toInt() and 255)}
+    fun build(day: String, now: Long, favourites: List<Row>, recent: List<Row>, history: List<ListenEvent>, discoveries: List<Row>, variation: String = "", favouriteArtists:List<Row> = emptyList()): List<DailyMix> {
         val familiar=seeds(favourites,recent,history,now)
-        if(familiar.isEmpty())return emptyList()
-        val preferences=preferences(favourites,recent,history,now)
+        val preferences=preferences(favourites,recent,history,now,favouriteArtists)
+        if(familiar.isEmpty()&&preferences.isEmpty())return emptyList()
         val score=weights(favourites,recent,history,now)
         val count=preferences.size.coerceIn(1,3)
         val favouriteKeys=favourites.map { it.key }.toSet()
@@ -100,7 +118,8 @@ object DailyMixEngine {
             val preferred=(anchors+ranked(known.filter { it.key in favouriteKeys })+ranked(known.filter { it.key !in favouriteKeys })).distinctBy { it.key }
             val target=30
             val selectedKnown=preferred.take(minOf(known.size,12))
-            val selectedFresh=ranked(fresh).take(target-selectedKnown.size)
+            val artistAnchors=favouriteArtists.mapNotNull { artist -> fresh.firstOrNull { artistMatches(it.artist,artist.title) } }
+            val selectedFresh=(artistAnchors+ranked(fresh)).distinctBy { it.key }.take(target-selectedKnown.size)
             val extraKnown=preferred.drop(selectedKnown.size).take(target-selectedKnown.size-selectedFresh.size)
             val remaining=(selectedKnown+selectedFresh+extraKnown).shuffled(random).toMutableList()
             val tracks=mutableListOf<Row>()

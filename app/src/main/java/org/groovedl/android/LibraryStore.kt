@@ -19,7 +19,7 @@ class LibraryStore(context: Context) {
     @Synchronized fun save(key: String, rows: List<Row>) { prefs.edit().putString(key, JSONArray().apply { rows.take(500).forEach { put(it.json()) } }.toString()).apply() }
     @Synchronized fun toggle(key: String, row: Row): Boolean {
         val old = list(key); val added = old.none { it.key == row.key }
-        save(key, if (added) listOf(row) + old else old.filter { it.key != row.key }); if(key=="favorites")tasteRevision.incrementAndGet(); return added
+        save(key, if (added) listOf(row) + old else old.filter { it.key != row.key }); if(key=="favorites"||key=="artists")tasteRevision.incrementAndGet(); return added
     }
     @Synchronized fun recent(row: Row) { save("recent", listOf(row) + list("recent").filter { it.key != row.key }) }
     @Synchronized fun history(): List<ListenEvent> = try {

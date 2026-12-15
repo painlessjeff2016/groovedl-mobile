@@ -1,8 +1,7 @@
-Favourite artists and a reliable mini-player tap
+Favourite artists in Daily Mixes and responsive hearts
 
-- Tap Favourite artist on an artist's page to save a direct discography shortcut.
-- Find saved artists under Library → Favourite artists. Long-press artist rows for save/remove, discography and radio actions.
-- Returning from an artist page refreshes the saved-artist list immediately after removal.
-- Favourite artists are also available in the Android Auto media browser.
-- Tapping the mini-player title, artist or artwork now opens Now Playing. Artist navigation remains available in the expanded player.
-- Existing favourite songs, playlists, account and playback state are preserved.
+- Favourite artists now help seed and weight Daily Mixes, including profiles with no favourite songs or qualified listening yet.
+- Mixes include catalogue songs from saved artists; larger artist libraries rotate through a bounded daily selection while retaining the newest favourite.
+- Adding or removing favourite songs/artists invalidates today's mix cache. Listening alone keeps today's mixes stable until their usual refresh.
+- Song and album hearts update their filled/outline state immediately. Artist favourite buttons now show their own filled/outline heart too.
+- Existing saved playlists, queue, account and playback are preserved.

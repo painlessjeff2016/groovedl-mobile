@@ -79,4 +79,40 @@ class DailyMixEngineTest {
         assertEquals(mix,DailyMix.parse(mix.json()))
         assertEquals("mix:${mix.id}",mix.row.key)
     }
+    @Test fun favouriteArtistsAloneCanSeedCatalogueTracks() {
+        val artist=Row("artist","artist-id","Creed")
+        val mixes=DailyMixEngine.build(day,now,emptyList(),emptyList(),emptyList(),(1..20).map { track("artist-only$it") },favouriteArtists=listOf(artist))
+        assertEquals(20,mixes.single().tracks.size);assertEquals(listOf("Creed"),mixes.single().artists)
+    }
+    @Test fun savedArtistsStayInTheProfileAlongsideHeavyListeningTastes() {
+        val favourites=(1..20).flatMap { artist -> (1..20).map { track("$artist-$it","Artist $artist") } }
+        val explicit=Row("artist","new","New favourite")
+        assertTrue(DailyMixEngine.preferences(favourites,emptyList(),emptyList(),now,listOf(explicit)).any { it.name==explicit.title })
+    }
+    @Test fun savedArtistGetsAnAnchorWhenTheirCatalogueIsAvailable() {
+        val favourite=track("seed","Creed");val explicit=Row("artist","a","Metallica")
+        val catalogue=(1..100).map { track("creed$it") }+track("metallica","Metallica")
+        val mix=DailyMixEngine.build(day,now,listOf(favourite),emptyList(),emptyList(),catalogue,favouriteArtists=listOf(explicit)).first()
+        assertTrue(mix.tracks.any { it.artist=="Metallica" });assertTrue(mix.tracks.contains(favourite))
+    }
+    @Test fun artistBudgetKeepsTheNewestChoiceAndRotatesTheRest() {
+        val artists=(1..30).map { Row("artist","a$it","Artist $it") }
+        val seeds=DailyMixEngine.artistSeeds(artists,day)
+        assertEquals(6,seeds.size);assertEquals(artists.first(),seeds.first())
+        assertEquals(seeds,DailyMixEngine.artistSeeds(artists,day))
+        assertNotEquals(seeds,DailyMixEngine.artistSeeds(artists,"2027-01-16"))
+    }
+    @Test fun favouriteInputChangesHaveDifferentCacheKeys() {
+        val artist=Row("artist","a","Creed")
+        assertNotEquals(DailyMixEngine.tasteKey(emptyList(),emptyList()),DailyMixEngine.tasteKey(emptyList(),listOf(artist)))
+        assertNotEquals(DailyMixEngine.tasteKey(emptyList(),listOf(artist)),DailyMixEngine.tasteKey(listOf(track("t")),listOf(artist)))
+    }
+
+    @Test fun newestFavouriteGetsACatalogueRequestEvenWithHeavyHistory() {
+        val newest=Row("artist","z","Z Newest")
+        val preferences=(1..12).map { ArtistPreference("Heavy $it",1000.0) }+ArtistPreference(newest.title,12.0)
+        val queries=DailyMixEngine.catalogueArtists(preferences,listOf(newest))
+        assertEquals(newest.title,queries.first().name);assertEquals(6,queries.size)
+    }
+
 }
