@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
         miniArt=cover(9);row.addView(miniArt,lp(50,50))
         val text=vertical().apply { setPadding(dp(12),0,dp(6),0) }
         miniTitle=label("Your next favourite",14,ink,true).singleLine()
-        miniSubtitle=label("Find something to play",12,muted).singleLine()
+        miniSubtitle=label("Find something to play",12,muted).singleLine().apply { setOnClickListener { currentRow()?.let { viewArtist(it) } };contentDescription="View current artist" }
         miniQuality=label("",9,accent,true).apply { letterSpacing=.06f }
         text.addView(miniTitle);text.addView(miniSubtitle);text.addView(miniQuality)
         row.addView(text,LinearLayout.LayoutParams(0,-2,1f))
@@ -191,8 +191,8 @@ class MainActivity : ComponentActivity() {
             id=R.id.now_playing_title
             setOnClickListener { showTrackInformation() };contentDescription="Track title. Tap for full track information."
         }
-        fullArtist=label("Choose a song from your library",18,accent)
-        fullAlbum=label("",13,muted)
+        fullArtist=label("Choose a song from your library",18,accent).apply { setOnClickListener { currentRow()?.let { viewArtist(it) } };contentDescription="View artist discography" }
+        fullAlbum=label("",13,muted).apply { setOnClickListener { currentRow()?.let { viewAlbum(it) } };contentDescription="View current album" }
         titles.addView(fullTitle);titles.addView(fullArtist,lp(-1,-2).apply { topMargin=dp(4) });titles.addView(fullAlbum,lp(-1,-2).apply { topMargin=dp(2) })
         identity.addView(titles,LinearLayout.LayoutParams(0,-2,1f))
         favouriteButton=icon("heart","Save to favourites") { toggleFavourite() }
@@ -257,6 +257,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun showTrackInformation() {
+        currentRow()?.let { showTrackInfo(it);return }
         val metadata=controller?.mediaMetadata?:return
         AlertDialog.Builder(this).setTitle("Now Playing").setMessage(listOfNotNull(metadata.title,metadata.artist,metadata.albumTitle).joinToString("\n\n")).setPositiveButton("Done",null).show()
     }
@@ -373,7 +374,7 @@ class MainActivity : ComponentActivity() {
         val art=cover(if(row.kind=="artist")90 else 14);artwork.load(art,row.artwork)
         body.addView(art,lp(170,170).apply { gravity=Gravity.CENTER_HORIZONTAL;topMargin=dp(8);bottomMargin=dp(20) })
         body.addView(label(row.title,27,ink,true).apply { gravity=Gravity.CENTER })
-        if(row.artist.isNotBlank()) body.addView(label(row.artist,17,accent).apply { gravity=Gravity.CENTER })
+        if(row.artist.isNotBlank()) body.addView(label(row.artist,17,accent).apply { gravity=Gravity.CENTER;setOnClickListener { viewArtist(row) };contentDescription="View artist: ${row.artist}" })
         if(row.kind=="artist") body.addView(pill("Start artist radio",true) { startRadio(RadioSeed.artist(row)) },lp(-1,46).apply { topMargin=dp(12);bottomMargin=dp(8) })
         val count=page.rows.size
         body.addView(label("$count ${if(page.rows.all { it.kind=="album" })"albums" else "songs"}",12,muted).apply { gravity=Gravity.CENTER;setPadding(0,dp(6),0,dp(10)) })
@@ -398,7 +399,7 @@ class MainActivity : ComponentActivity() {
                 val card=vertical().apply { setOnClickListener { open(row) };setOnLongClickListener { albumMenu(row);true } }
                 val image=cover(12);artwork.load(image,row.artwork);card.addView(image,lp(-1,width))
                 card.addView(label(row.title,15,ink,true).apply { maxLines=2;ellipsize=TextUtils.TruncateAt.END;setPadding(0,dp(10),0,0) })
-                card.addView(label(row.artist,12,muted).singleLine())
+                card.addView(label(row.artist,12,muted).singleLine().apply { setOnClickListener { viewArtist(row) };contentDescription="View artist: ${row.artist}" })
                 line.addView(card,LinearLayout.LayoutParams(0,-2,1f).apply { if(index<columns-1)rightMargin=dp(16);bottomMargin=dp(24) })
             }
             repeat(columns-chunk.size) { line.addView(View(this),LinearLayout.LayoutParams(0,1,1f)) }
@@ -411,7 +412,7 @@ class MainActivity : ComponentActivity() {
         val texts=vertical().apply { setPadding(dp(14),0,dp(8),0) }
         val playing=controller?.currentMediaItem?.mediaId==row.key
         texts.addView(label(row.title,16,if(playing)accent else ink,playing).singleLine())
-        texts.addView(label(listOf(row.artist,if(page.parent==null)row.album else "").filter { it.isNotBlank() }.joinToString(" · "),12,muted).singleLine())
+        texts.addView(linkedMetadata(row,page.parent==null))
         line.addView(texts,LinearLayout.LayoutParams(0,-2,1f))
         if(row.kind=="track") {
             if(row.duration>0)line.addView(label(time(row.duration),11,muted).apply { setPadding(dp(4),0,dp(4),0) })
@@ -492,25 +493,62 @@ class MainActivity : ComponentActivity() {
     }
     private fun queueRows():List<Row> = controller?.let { player -> (0 until player.mediaItemCount).mapNotNull { i -> val id=player.getMediaItemAt(i).mediaId;app.api.rows[id]?:app.library.find(id) } } ?: emptyList()
     private fun currentRow():Row?=controller?.currentMediaItem?.mediaId?.let { app.api.rows[it]?:app.library.find(it) }
+    private fun linkedMetadata(row:Row,includeAlbum:Boolean):TextView {
+        val album=if(includeAlbum)row.album else ""
+        val value=listOf(row.artist,album).filter { it.isNotBlank() }.joinToString(" · ")
+        val spans=android.text.SpannableString(value)
+        fun link(start:Int,end:Int,action:()->Unit) {
+            spans.setSpan(object:android.text.style.ClickableSpan() {
+                override fun onClick(widget:View){action()}
+                override fun updateDrawState(paint:android.text.TextPaint){paint.color=muted;paint.isUnderlineText=false}
+            },start,end,android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        if(row.artist.isNotBlank())link(0,row.artist.length){viewArtist(row)}
+        if(album.isNotBlank())link(value.length-album.length,value.length){viewAlbum(row)}
+        return label(value,12,muted).singleLine().apply { text=spans;movementMethod=android.text.method.LinkMovementMethod.getInstance();highlightColor=Color.TRANSPARENT;if(row.kind=="track")setOnLongClickListener { trackMenu(row);true } }
+    }
+    private fun openRelated(row:Row) {
+        collapsePlayer();app.api.rows[row.key]=row
+        work("Loading ${row.title}…",{app.api.children(row)}) { showPage(Page(row.title,it,row,"library")) }
+    }
+    private fun chooseRelated(rows:List<Row>,kind:String) {
+        if(rows.size==1){openRelated(rows.single());return}
+        AlertDialog.Builder(this).setTitle("Choose $kind").setItems(rows.map { listOf(it.title,it.artist).filter { text->text.isNotBlank() }.joinToString(" · ") }.toTypedArray()) { _,index -> openRelated(rows[index]) }.setNegativeButton("Cancel",null).show()
+    }
+    private fun viewArtist(row:Row) {
+        collapsePlayer()
+        work("Finding artist…",{app.api.relatedArtists(row)}) { chooseRelated(it,"artist") }
+    }
+    private fun viewAlbum(row:Row) {
+        collapsePlayer()
+        work("Finding album…",{app.api.relatedAlbums(row)}) { chooseRelated(it,"album") }
+    }
+    private fun showTrackInfo(row:Row) {
+        val dialog=AlertDialog.Builder(this).setTitle(row.title).setMessage(listOf(row.artist,row.album).filter { it.isNotBlank() }.joinToString("\n")).setNegativeButton("Done",null)
+        if(row.artist.isNotBlank()||row.artists.isNotEmpty())dialog.setPositiveButton("View artist"){_,_->viewArtist(row)}
+        if(row.album.isNotBlank()||row.albumId.isNotBlank())dialog.setNeutralButton("View album"){_,_->viewAlbum(row)}
+        dialog.show()
+    }
     private fun trackMenu(row:Row) {
         val saved=app.library.list("favorites").any { it.key==row.key }
-        val actions=listOf("Play next","Add to queue",if(saved)"Remove favourite"else"Add to favourites","Start song radio","Start artist radio","Current stream quality","Track information",if(app.settings.continuePlaying)"Continue playing: On"else"Continue playing: Off")+if(row.key==currentRow()?.key)listOf("Lyrics")else emptyList()
-        AlertDialog.Builder(this).setTitle(row.title).setItems(actions.toTypedArray()) { _,which ->
-            when(which) {
-                0,1->{app.api.rows[row.key]=row;controller?.let { if(which==0)it.addMediaItem((it.currentMediaItemIndex+1).coerceIn(0,it.mediaItemCount),row.mediaItem())else it.addMediaItem(row.mediaItem()) };status.text=if(which==0)"Playing next: ${row.title}" else "Added to queue: ${row.title}"}
-                2->{app.library.toggle("favorites",row);status.text="Favourites updated.";updatePlayer();if(page.home)refreshDailyMixes()}
-                3->startRadio(RadioSeed.song(row),row)
-                4->startRadio(RadioSeed.artist(row))
-                5->showQuality()
-                7->toggleAutoplay()
-                8->showLyrics()
-                6->AlertDialog.Builder(this).setTitle(row.title).setMessage(listOf(row.artist,row.album).filter { it.isNotBlank() }.joinToString("\n")).setPositiveButton("Done",null).show()
-            }
-        }.show()
+        val actions=mutableListOf<Pair<String,()->Unit>>()
+        fun action(title:String,run:()->Unit){actions.add(title to run)}
+        action("Play next") { app.api.rows[row.key]=row;controller?.let { it.addMediaItem((it.currentMediaItemIndex+1).coerceIn(0,it.mediaItemCount),row.mediaItem()) };status.text="Playing next: ${row.title}" }
+        action("Add to queue") { app.api.rows[row.key]=row;controller?.addMediaItem(row.mediaItem());status.text="Added to queue: ${row.title}" }
+        action(if(saved)"Remove favourite"else"Add to favourites") { app.library.toggle("favorites",row);status.text="Favourites updated.";updatePlayer();if(page.home)refreshDailyMixes() }
+        if(row.album.isNotBlank()||row.albumId.isNotBlank())action("View album"){viewAlbum(row)}
+        if(row.artist.isNotBlank()||row.artists.isNotEmpty())action("View artist"){viewArtist(row)}
+        action("Start song radio"){startRadio(RadioSeed.song(row),row)}
+        action("Start artist radio"){startRadio(RadioSeed.artist(row))}
+        action("Current stream quality"){showQuality()}
+        action("Track information"){showTrackInfo(row)}
+        action(if(app.settings.continuePlaying)"Continue playing: On"else"Continue playing: Off"){toggleAutoplay()}
+        if(row.key==currentRow()?.key)action("Lyrics"){showLyrics()}
+        AlertDialog.Builder(this).setTitle(row.title).setItems(actions.map { it.first }.toTypedArray()) { _,which -> actions[which].second() }.show()
     }
     private fun showLyrics() {
         if(lyricsDialog?.isShowing==true)return
-        lyricsDialog=LyricsDialog(this,app,{controller},{id->app.api.rows[id]?:app.library.find(id)}).also { it.show() }
+        lyricsDialog=LyricsDialog(this,app,{controller},{id->app.api.rows[id]?:app.library.find(id)},{row->viewArtist(row)}).also { it.show() }
     }
     private fun startRadio(seed:RadioSeed,track:Row?=null) {
         collapsePlayer()

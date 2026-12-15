@@ -22,7 +22,7 @@ import androidx.media3.session.MediaController
 
 /** Lyrics have their own edge-to-edge surface; the shared audio session remains untouched. */
 @UnstableApi
-class LyricsDialog(private val activity:ComponentActivity,private val app:GrooveApplication,private val player:()->MediaController?,private val resolve:(String)->Row?) : Dialog(activity,R.style.LyricsTheme) {
+class LyricsDialog(private val activity:ComponentActivity,private val app:GrooveApplication,private val player:()->MediaController?,private val resolve:(String)->Row?,private val onArtist:((Row)->Unit)?=null) : Dialog(activity,R.style.LyricsTheme) {
     private val handler=Handler(Looper.getMainLooper())
     private val ink=Color.rgb(247,244,246);private val muted=Color.rgb(163,157,163);private val accent=Color.rgb(250,75,103)
     private val artwork=ArtworkLoader(app.api.mediaClient)
@@ -71,6 +71,11 @@ class LyricsDialog(private val activity:ComponentActivity,private val app:Groove
         scroll.setOnTouchListener { _,event ->
             if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN){following=false;updateFollow()};false
         }
+        artist.setOnClickListener {
+            val row=player()?.currentMediaItem?.mediaId?.let(resolve)
+            if(row!=null&&onArtist!=null){dismiss();onArtist.invoke(row)}
+        }
+        artist.contentDescription="View artist discography"
         setContentView(root)
         setOnDismissListener { request++;handler.removeCallbacksAndMessages(null);artwork.close() }
         ViewCompat.setOnApplyWindowInsetsListener(root) { view,insets ->

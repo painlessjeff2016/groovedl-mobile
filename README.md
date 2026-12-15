@@ -158,3 +158,12 @@ Alpha9 validation: 72 JVM checks, nine focused emulator checks and five Python h
 The launcher mark is now a coral musical note on the existing plum background, replacing the G monogram. Adaptive, themed monochrome and vector fallback icons use the same note silhouette. This is an icon-only update; the alpha9 lyrics view and playback behaviour are retained.
 
 Alpha10 validation: APK build and Android lint pass with zero errors. The note silhouette was visually checked from the same vector path used in the Android resources. The existing signing identity is retained for in-place updates.
+
+
+## 0.1.0-alpha11 — artist and album links
+
+Artist names in Now Playing, lyrics, album headers/cards and song-row metadata open the artist's release browser. Album names in Now Playing and song metadata open the album track list. The song options menu and full track-information dialog also provide **View artist** and **View album** when metadata is available. Opening these pages collapses the overlay into the main browser without replacing the queue or starting another track. Related pages use the Library browsing context, including when opened from Queue.
+
+Album IDs and credited artist references are retained when supplied by the catalogue or known from the parent album/artist. They survive favourites, playlist and playback-checkpoint serialization while older rows remain compatible. Older name-only metadata uses exact normalized title/artist matching, preserving release-edition labels. Multiple matching artists/releases prompt a chooser. If album credit differs (for example, Various Artists compilations), up to five exact-title candidates are checked for the recording's actual ID. Missing metadata or no verified match produces guidance rather than opening an unrelated result.
+
+Alpha11 validation: 82 JVM checks, 21 emulator regression checks and five Python helper tests pass; Android lint reports zero errors. A guarded live Android probe verified name-only artist/album lookup, compilation recording membership, opening the artist release page from Now Playing, View album from the song menu and the artist link from lyrics. The same queued recording and idle/paused session remained intact throughout. The temporary account fixture was removed from the isolated emulator. No physical-phone navigation verification was performed here.

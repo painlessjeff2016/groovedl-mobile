@@ -103,7 +103,26 @@ class TidoApi(val store: SessionStore) {
     }
     fun children(row: Row): List<Row> {
         val j = request(row.kind + "/" + java.net.URLEncoder.encode(row.id, "UTF-8"))
-        return if (row.kind == "artist") catalog(j, "albums", "album", j) else catalog(j, "tracks", "track", j)
+        val children=if (row.kind == "artist") catalog(j, "albums", "album", j) else catalog(j, "tracks", "track", j)
+        return children.map { CatalogNavigation.inherit(row,it).also { child -> rows[child.key]=child } }
+    }
+    fun relatedArtists(row:Row):List<Row> {
+        val known=CatalogNavigation.knownArtists(row)
+        if(known.isNotEmpty())return known.map { rows[it.key]?:it }
+        if(row.artist.isBlank())throw UserError("This song has no artist information.")
+        return CatalogNavigation.artistMatches(row,search(row.artist,"artists")).ifEmpty { throw UserError("No matching artist was found. Try searching for the artist directly.") }
+    }
+    fun relatedAlbums(row:Row):List<Row> {
+        if(row.kind=="album")return listOf(row)
+        if(row.albumId.isNotBlank())return listOf(rows["album:${row.albumId}"]?:Row("album",row.albumId,row.album.ifBlank { "Album" },row.artist,artwork=row.artwork,artists=row.artists))
+        if(row.album.isBlank())throw UserError("This song has no album information.")
+        val candidates=search(row.album,"albums")
+        val credited=CatalogNavigation.albumMatches(row,candidates)
+        if(credited.isNotEmpty())return credited
+        // Compilations can be credited to Various Artists. Verify the actual recording ID
+        // instead of treating a same-title album by a different artist as a valid relation.
+        return CatalogNavigation.albumTitles(row,candidates).take(5).filter { album -> children(album).any { it.id==row.id } }
+            .ifEmpty { throw UserError("No matching album was found. Try searching for the album directly.") }
     }
     fun stream(id: String): StreamInfo {
         val j = request("stream/" + java.net.URLEncoder.encode(id, "UTF-8"))

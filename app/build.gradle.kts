@@ -6,8 +6,8 @@ android {
         applicationId = "org.groovedl.android"
         minSdk = 26
         targetSdk = 36
-        versionCode = providers.gradleProperty("groovedlVersionCode").orNull?.toInt() ?: 10
-        versionName = providers.gradleProperty("groovedlVersionName").orNull ?: "0.1.0-alpha10"
+        versionCode = providers.gradleProperty("groovedlVersionCode").orNull?.toInt() ?: 11
+        versionName = providers.gradleProperty("groovedlVersionName").orNull ?: "0.1.0-alpha11"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {

@@ -33,16 +33,28 @@ data class Profile(val token: String, val base: String, val quality: String, val
         }
     }
 }
-data class Row(val kind: String, val id: String, val title: String, val artist: String = "", val album: String = "", val artwork: String = "", val duration: Long = 0) {
+data class ArtistRef(val id:String,val name:String) {
+    fun json()=JSONObject().put("id",id).put("name",name)
+}
+data class Row(val kind: String, val id: String, val title: String, val artist: String = "", val album: String = "", val artwork: String = "", val duration: Long = 0, val albumId:String="", val artists:List<ArtistRef> = emptyList()) {
     val key get() = "$kind:$id"
-    fun json() = JSONObject().put("kind", kind).put("id", id).put("title", title).put("artist", artist).put("album", album).put("artwork", artwork).put("durationMs", duration)
+    fun json() = JSONObject().put("kind", kind).put("id", id).put("title", title).put("artist", artist).put("album", album).put("artwork", artwork).put("durationMs", duration).apply {
+        if(albumId.isNotBlank())put("albumId",albumId)
+        if(artists.isNotEmpty())put("artistRefs",JSONArray().apply { artists.forEach { put(it.json()) } })
+    }
     companion object {
-        fun saved(j: JSONObject) = Row(j.getString("kind"), j.getString("id"), j.getString("title"), j.optString("artist"), j.optString("album"), j.optString("artwork"), j.optLong("durationMs"))
+        fun saved(j: JSONObject) = Row(j.getString("kind"), j.getString("id"), j.getString("title"), j.optString("artist"), j.optString("album"), j.optString("artwork"), j.optLong("durationMs"),j.optString("albumId"),j.optJSONArray("artistRefs")?.objects().orEmpty().mapNotNull { ref -> ref.optString("id").takeIf { it.isNotBlank() }?.let { ArtistRef(it,ref.optString("name")) } })
         fun catalog(j: JSONObject, kind: String, parent: JSONObject? = null): Row {
             val artwork = j.optString("artworkURL", parent?.optString("artworkURL") ?: "").let { try { if (it.isBlank()) "" else UrlPolicy.https(it) } catch (_: Exception) { "" } }
             val album = when (val a = j.opt("album")) { is String -> a; is JSONObject -> a.optString("title"); else -> if (kind == "track") parent?.optString("title") ?: "" else "" }
             val artists = j.optJSONArray("artists")?.let { a -> (0 until a.length()).map { i -> when (val v = a.get(i)) { is JSONObject -> v.optString("name"); else -> v.toString() } }.filter { it.isNotBlank() }.joinToString(", ") }
-            return Row(kind, j.get("id").toString(), j.optString("title", j.optString("name", "Untitled")), artists?.ifBlank { null } ?: j.optString("artist", parent?.optString("artist") ?: ""), album, artwork, (j.optDouble("duration", 0.0).takeIf { it.isFinite() && it > 0 }?.times(1000)?.toLong() ?: 0))
+            val refs=(j.optJSONArray("artists")?.objects().orEmpty()+listOfNotNull(j.optJSONObject("artist"))).mapNotNull { ref ->
+                ref.optString("id").takeIf { it.isNotBlank() }?.let { ArtistRef(it,ref.optString("name",ref.optString("title"))) }
+            }.distinctBy { it.id }.ifEmpty {
+                j.optString("artistId").takeIf { it.isNotBlank() }?.let { listOf(ArtistRef(it,j.optString("artist"))) }.orEmpty()
+            }
+            val albumId=j.optJSONObject("album")?.optString("id")?.takeIf { it.isNotBlank() }?:j.optString("albumId")
+            return Row(kind, j.get("id").toString(), j.optString("title", j.optString("name", "Untitled")), artists?.ifBlank { null } ?: j.optJSONObject("artist")?.optString("name") ?: j.optString("artist", parent?.optString("artist") ?: ""), album, artwork, (j.optDouble("duration", 0.0).takeIf { it.isFinite() && it > 0 }?.times(1000)?.toLong() ?: 0), albumId, refs)
         }
     }
 }
