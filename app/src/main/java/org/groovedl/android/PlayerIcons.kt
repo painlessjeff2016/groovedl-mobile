@@ -30,6 +30,7 @@ class PlayerIcon(private val name: String, color: Int) : Drawable() {
         "repeat", "repeatOne" -> "M5,7 H18 C22,7 22,17 18,17 H6 M7,4 L4,7 L7,10 M17,14 L20,17 L17,20 M5,17 C1,17 1,9 4,8"
         "settings" -> "M4,6 H20 M4,12 H20 M4,18 H20 M8,3 V9 M16,9 V15 M10,15 V21"
         "clock" -> "M12,2 A10,10 0,1 1,11.9 2 M12,6 V12 L16,14"
+        "artist" -> "M12,3 A4,4 0,1 1,11.9 3 M4,21 V19 C4,12 20,12 20,19 V21 Z"
         "album" -> "M4,3 H20 V21 H4 Z M12,8 A4,4 0,1 1,11.9 8 M12,12 L12,12.1"
         "music" -> "M9,3 V16 C4,14 1,17 3,20 C5,23 11,21 11,18 V7 L20,5 V14 C15,12 12,16 15,19 C18,22 22,19 22,16 V1 Z"
         else -> "M12,3 V21 M3,12 H21"

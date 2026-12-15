@@ -29,7 +29,7 @@ class MediaBrowserTest {
             lateinit var children: com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.LibraryResult<com.google.common.collect.ImmutableList<androidx.media3.common.MediaItem>>>
             instrumentation.runOnMainSync { children = browser.getChildren("root", 0, 10, null) }
             val folders = children.get(10, TimeUnit.SECONDS).value!!
-            assertEquals(listOf("mixes", "playlists", "favorites", "recent", "albums", "queue"), folders.map { it.mediaId })
+            assertEquals(listOf("mixes", "playlists", "favorites", "artists", "recent", "albums", "queue"), folders.map { it.mediaId })
             assertTrue(folders.all { it.mediaMetadata.isBrowsable == true && it.mediaMetadata.isPlayable == false })
             lateinit var mixResult: com.google.common.util.concurrent.ListenableFuture<androidx.media3.session.LibraryResult<com.google.common.collect.ImmutableList<androidx.media3.common.MediaItem>>>
             instrumentation.runOnMainSync { mixResult=browser.getChildren("mixes",0,10,null) }

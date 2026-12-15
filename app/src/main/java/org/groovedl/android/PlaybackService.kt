@@ -188,7 +188,7 @@ class PlaybackService : MediaLibraryService() {
         override fun onGetChildren(session: MediaLibrarySession, browser: MediaSession.ControllerInfo, parentId: String, page: Int, pageSize: Int, params: LibraryParams?): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = io {
             try {
                 val items = when (parentId) {
-                    "root" -> listOf(folder("mixes", "Daily Mixes"), folder("playlists", "Playlists"), folder("favorites", "Favourites"), folder("recent", "Recently played"), folder("albums", "Saved albums"), folder("queue", "Last queue"))
+                    "root" -> listOf(folder("mixes", "Daily Mixes"), folder("playlists", "Playlists"), folder("favorites", "Favourites"), folder("artists", "Favourite artists"), folder("recent", "Recently played"), folder("albums", "Saved albums"), folder("queue", "Last queue"))
                     "mixes" -> {
                         val cached=app.dailyMixes.cached()
                         if(mixRefreshPending.compareAndSet(false,true))app.mixExecutor.execute {
@@ -202,7 +202,7 @@ class PlaybackService : MediaLibraryService() {
                     }
                     "playlists" -> app.playlists.list().map { it.mediaItem() }
                     "queue" -> app.playback.latest.entries.map { it.track.mediaItem() }
-                    "favorites", "recent", "albums" -> app.library.list(parentId).map { it.mediaItem() }
+                    "favorites", "artists", "recent", "albums" -> app.library.list(parentId).map { it.mediaItem() }
                     else -> app.playlists.getIfSaved(parentId)?.tracks?.also { rows -> rows.forEach { app.api.rows[it.key]=it } }?.map { it.mediaItem() } ?: app.dailyMixes.find(parentId)?.tracks?.map { it.mediaItem() } ?: app.api.rows[parentId]?.let { app.api.children(it).map { row -> row.mediaItem() } } ?: emptyList()
                 }
                 val start = (page.toLong() * pageSize).coerceIn(0, items.size.toLong()).toInt()

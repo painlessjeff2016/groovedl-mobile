@@ -91,7 +91,7 @@ class MainActivity : ComponentActivity() {
     private var mixesError: String?=null
     private var field="tracks"
     private var lastSearch: List<Row> = emptyList()
-    private data class Page(val title:String, val rows:List<Row>, val parent:Row?=null, val section:String="library", val home:Boolean=false, val radioSeed:RadioSeed?=null)
+    private data class Page(val title:String, val rows:List<Row>, val parent:Row?=null, val section:String="library", val home:Boolean=false, val radioSeed:RadioSeed?=null, val collection:String?=null)
     private var page=Page("Library",emptyList(),home=true)
     private val history=ArrayDeque<Page>()
     private val importFile=registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
         miniArt=cover(9);row.addView(miniArt,lp(50,50))
         val text=vertical().apply { setPadding(dp(12),0,dp(6),0) }
         miniTitle=label("Your next favourite",14,ink,true).singleLine()
-        miniSubtitle=label("Find something to play",12,muted).singleLine().apply { setOnClickListener { currentRow()?.let { viewArtist(it) } };contentDescription="View current artist" }
+        miniSubtitle=label("Find something to play",12,muted).singleLine()
         miniQuality=label("",9,accent,true).apply { letterSpacing=.06f }
         text.addView(miniTitle);text.addView(miniSubtitle);text.addView(miniQuality)
         row.addView(text,LinearLayout.LayoutParams(0,-2,1f))
@@ -283,7 +283,8 @@ class MainActivity : ComponentActivity() {
         if(page.home) renderHome() else {
             page.parent?.let { renderHero(it) }
             if(page.rows.any { it.kind=="track" }) renderActions()
-            if(page.rows.isEmpty()) emptyState(if(page.section=="search")"Find your sound" else if(page.section=="queue")"The queue is quiet" else "A little room for music",
+            if(page.rows.isEmpty()&&page.collection=="artists")emptyState("Keep your artists close","Tap Favourite artist on an artist's page, or long-press an artist to save their discography here.")
+            else if(page.rows.isEmpty()) emptyState(if(page.section=="search")"Find your sound" else if(page.section=="queue")"The queue is quiet" else "A little room for music",
                 if(page.section=="search")"Search Tido for a favourite artist, a song, or your next great album." else "Find music in Search, then save it or add it to the queue.")
             else if(page.rows.all { it.kind=="album"||it.kind=="playlist" }) albumGrid(page.rows)
             else page.rows.forEachIndexed { index,row -> songRow(row,index) }
@@ -299,6 +300,7 @@ class MainActivity : ComponentActivity() {
         welcome.addView(pill("Explore music",true) { navigate("search");query.requestFocus() },lp(-2,46));body.addView(welcome)
         space(body,24)
         libraryLink("heart","Favourites","The songs you keep coming back to","favorites")
+        libraryLink("artist","Favourite artists","Your discographies, one tap away","artists")
         libraryLink("queue","Playlists","Mixes you’ve saved to keep","saved_playlists")
         libraryLink("album","Saved albums","A collection worth listening to","albums")
         libraryLink("clock","Recently played","Pick up where you left off","recent")
@@ -365,7 +367,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun libraryLink(symbol:String,title:String,subtitle:String,key:String) {
-        val row=horizontal().apply { setPadding(0,dp(14),0,dp(14));setOnClickListener { showPage(Page(title,if(key=="saved_playlists")app.playlists.list()else app.library.list(key),section="library")) } }
+        val row=horizontal().apply { setPadding(0,dp(14),0,dp(14));setOnClickListener { showPage(Page(title,if(key=="saved_playlists")app.playlists.list()else app.library.list(key),section="library",collection=key)) } }
         row.addView(ImageView(this).apply { setImageDrawable(PlayerIcon(symbol,accent)) },lp(28,28))
         val text=vertical().apply { setPadding(dp(16),0,dp(8),0);addView(label(title,18,ink,true));addView(label(subtitle,12,muted)) }
         row.addView(text,LinearLayout.LayoutParams(0,-2,1f));row.addView(ImageView(this).apply { setImageDrawable(PlayerIcon("chevron",muted)) },lp(18,18));body.addView(row);divider(body)
@@ -375,7 +377,13 @@ class MainActivity : ComponentActivity() {
         body.addView(art,lp(170,170).apply { gravity=Gravity.CENTER_HORIZONTAL;topMargin=dp(8);bottomMargin=dp(20) })
         body.addView(label(row.title,27,ink,true).apply { gravity=Gravity.CENTER })
         if(row.artist.isNotBlank()) body.addView(label(row.artist,17,accent).apply { gravity=Gravity.CENTER;setOnClickListener { viewArtist(row) };contentDescription="View artist: ${row.artist}" })
-        if(row.kind=="artist") body.addView(pill("Start artist radio",true) { startRadio(RadioSeed.artist(row)) },lp(-1,46).apply { topMargin=dp(12);bottomMargin=dp(8) })
+        if(row.kind=="artist") {
+            val saved=app.library.list("artists").any { it.key==row.key }
+            val actions=horizontal()
+            actions.addView(pill(if(saved)"Favourited"else"Favourite artist",saved) { toggleArtist(row) },LinearLayout.LayoutParams(0,dp(46),1f).apply { rightMargin=dp(8) })
+            actions.addView(pill("Start artist radio",false) { startRadio(RadioSeed.artist(row)) },LinearLayout.LayoutParams(0,dp(46),1f))
+            body.addView(actions,lp(-1,46).apply { topMargin=dp(12);bottomMargin=dp(8) })
+        }
         val count=page.rows.size
         body.addView(label("$count ${if(page.rows.all { it.kind=="album" })"albums" else "songs"}",12,muted).apply { gravity=Gravity.CENTER;setPadding(0,dp(6),0,dp(10)) })
     }
@@ -407,7 +415,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun songRow(row:Row,index:Int) {
-        val line=horizontal().apply { minimumHeight=dp(76);setPadding(0,dp(8),0,dp(8));setOnClickListener { open(row) };setOnLongClickListener { if(row.kind=="track")trackMenu(row) else if(row.kind=="artist")startRadio(RadioSeed.artist(row)) else albumMenu(row);true } }
+        val line=horizontal().apply { minimumHeight=dp(76);setPadding(0,dp(8),0,dp(8));setOnClickListener { open(row) };setOnLongClickListener { if(row.kind=="track")trackMenu(row) else if(row.kind=="artist")artistMenu(row) else albumMenu(row);true } }
         val image=cover(if(row.kind=="artist")32 else 8);artwork.load(image,row.artwork,256);line.addView(image,lp(54,54))
         val texts=vertical().apply { setPadding(dp(14),0,dp(8),0) }
         val playing=controller?.currentMediaItem?.mediaId==row.key
@@ -477,7 +485,9 @@ class MainActivity : ComponentActivity() {
         if(expanded.visibility==View.VISIBLE){collapsePlayer();return}
         generation++
         if(history.isEmpty()){if(!page.home)navigate("library")else moveTaskToBack(true);return}
-        page=history.removeLast();status.text="";renderPage()
+        page=history.removeLast()
+        page.collection?.let { key -> page=page.copy(rows=if(key=="saved_playlists")app.playlists.list()else app.library.list(key)) }
+        status.text="";renderPage()
     }
     private fun playRows(tracks:List<Row>,index:Int,shuffle:Boolean=false,radioSeed:RadioSeed?=page.radioSeed) {
         val player=controller?:return;if(tracks.isEmpty())return
@@ -505,7 +515,10 @@ class MainActivity : ComponentActivity() {
         }
         if(row.artist.isNotBlank())link(0,row.artist.length){viewArtist(row)}
         if(album.isNotBlank())link(value.length-album.length,value.length){viewAlbum(row)}
-        return label(value,12,muted).singleLine().apply { text=spans;movementMethod=android.text.method.LinkMovementMethod.getInstance();highlightColor=Color.TRANSPARENT;if(row.kind=="track")setOnLongClickListener { trackMenu(row);true } }
+        return label(value,12,muted).singleLine().apply {
+            text=spans
+            if(value.isNotBlank()){movementMethod=android.text.method.LinkMovementMethod.getInstance();highlightColor=Color.TRANSPARENT;if(row.kind=="track")setOnLongClickListener { trackMenu(row);true }}
+        }
     }
     private fun openRelated(row:Row) {
         collapsePlayer();app.api.rows[row.key]=row
@@ -583,6 +596,19 @@ class MainActivity : ComponentActivity() {
                     page=Page("Playlists",app.playlists.list(),section="library");history.clear();renderPage()
                 }
             }.setNegativeButton("Cancel",null).show()
+        }.show()
+    }
+    private fun toggleArtist(row:Row) {
+        app.api.rows[row.key]=row
+        val added=app.library.toggle("artists",row)
+        if(page.parent?.key==row.key)renderPage()
+        else if(page.collection=="artists"){page=page.copy(rows=app.library.list("artists"));renderPage()}
+        status.text=if(added)"${row.title} added to favourite artists."else"${row.title} removed from favourite artists."
+    }
+    private fun artistMenu(row:Row) {
+        val saved=app.library.list("artists").any { it.key==row.key }
+        AlertDialog.Builder(this).setTitle(row.title).setItems(arrayOf("View discography",if(saved)"Remove favourite artist"else"Favourite artist","Start artist radio")) { _,which ->
+            when(which){0->openRelated(row);1->toggleArtist(row);2->startRadio(RadioSeed.artist(row))}
         }.show()
     }
     private fun albumMenu(row:Row) {

@@ -30,5 +30,5 @@ class LibraryStore(context: Context) {
         prefs.edit().putString("listening_history",JSONArray().apply { events.take(1000).forEach { put(it.json()) } }.toString()).apply()
         tasteRevision.incrementAndGet()
     }
-    fun find(key: String): Row? = sequenceOf("favorites", "recent", "albums", "queue").flatMap { list(it).asSequence() }.firstOrNull { it.key == key }
+    fun find(key: String): Row? = sequenceOf("favorites", "artists", "recent", "albums", "queue").flatMap { list(it).asSequence() }.firstOrNull { it.key == key }
 }

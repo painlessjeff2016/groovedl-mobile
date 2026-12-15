@@ -21,7 +21,7 @@ class GrooveApplication : Application() {
         playback=PlaybackStore(this){library.list("queue")}
         dailyMixes = DailyMixRepository(this,library,api); dailyMixes.warmCatalogue()
         playlists=SavedPlaylists(this);radio=RadioRepository(library,api,dailyMixes);settings=PlaybackSettings(this)
-        for (key in listOf("favorites", "recent", "albums", "queue")) library.list(key).forEach { api.rows[it.key] = it }
+        for (key in listOf("favorites", "artists", "recent", "albums", "queue")) library.list(key).forEach { api.rows[it.key] = it }
         playback.latest.entries.forEach { api.rows[it.track.key]=it.track }
     }
 }
