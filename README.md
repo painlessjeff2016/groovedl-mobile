@@ -151,3 +151,10 @@ The coral record-style G launcher icon now matches the app's plum/coral palette.
 Lyrics use a dedicated non-floating full-screen theme, removing the old inset dialog frame. A chevron closes the view; album artwork, a separate song/artist header with overflow marquees, and a plum gradient align it with Now Playing. Timed lines retain coral highlighting and following, with more generous typography/spacing and soft scroll-edge fades. The footer uses a compact follow pill alongside subdued source credit. Loading, unavailable, instrumental and retry states use the same visual language. Touching/scrolling still pauses following; the pill returns to the active line. Playback and its persisted session are unaffected by opening or closing lyrics.
 
 Alpha9 validation: 72 JVM checks, nine focused emulator checks and five Python helper tests pass; final Android lint has zero errors. The lyrics UI checks verify a full-width window, no stock grey buttons, manual-scroll/follow switching and dismissal. Native previews of the adaptive icon and lyrics surface were visually inspected using synthetic metadata/lyrics. The final close-chevron revision was rechecked with both lyrics UI tests. The APK retains the existing update signing key. Physical-phone appearance remains to be verified by the user.
+
+
+## 0.1.0-alpha10 — musical-note icon
+
+The launcher mark is now a coral musical note on the existing plum background, replacing the G monogram. Adaptive, themed monochrome and vector fallback icons use the same note silhouette. This is an icon-only update; the alpha9 lyrics view and playback behaviour are retained.
+
+Alpha10 validation: APK build and Android lint pass with zero errors. The note silhouette was visually checked from the same vector path used in the Android resources. The existing signing identity is retained for in-place updates.
