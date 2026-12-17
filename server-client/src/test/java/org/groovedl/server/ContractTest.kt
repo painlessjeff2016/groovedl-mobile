@@ -4,6 +4,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ContractTest {
+    @Test fun largeArraysAndStrictNumberGrammarRetainRawTokens() {
+        val numbers=listOf("0","-0","1","-12","1.2500","-0.0","1e0","1E+20","1e-20","9223372036854775807","9223372036854776000")
+        val raw=(0 until 10000).joinToString(",","[","]"){numbers[it%numbers.size]}
+        assertEquals(raw,ExactJson.encode(ExactJson.parse(raw)))
+        for(bad in listOf("-","+1","00","-01",".1","1.","1e","1e+","1e-","1e--1","1.1.1","NaN","Infinity","١"))
+            rejected<ProtocolFailure>{ExactJson.parse("[$bad]")}
+    }
     private val shared = fixture("auth-security-v2.json").objectFields()
     @Test fun acceptedFixtureBytesMatchPinnedServer() {
         mapOf("auth-security-v2.json" to "d771ec677294e0c68805b5928a1d89aeb0e214ac62b253673c8d65349f8fa8e2",

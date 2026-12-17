@@ -3,6 +3,8 @@ package org.groovedl.android
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
+import org.groovedl.server.ExactJson
+import org.groovedl.server.JsonValue as J
 
 class UserError(message: String) : Exception(message)
 object UrlPolicy {
@@ -36,13 +38,43 @@ data class Profile(val token: String, val base: String, val quality: String, val
 data class ArtistRef(val id:String,val name:String) {
     fun json()=JSONObject().put("id",id).put("name",name)
 }
-data class Row(val kind: String, val id: String, val title: String, val artist: String = "", val album: String = "", val artwork: String = "", val duration: Long = 0, val albumId:String="", val artists:List<ArtistRef> = emptyList()) {
+data class Row(val kind: String, val id: String, val title: String, val artist: String = "", val album: String = "", val artwork: String = "", val duration: Long = 0, val albumId:String="", val artists:List<ArtistRef> = emptyList(), val opaque:String="") {
     val key get() = "$kind:$id"
-    fun json() = JSONObject().put("kind", kind).put("id", id).put("title", title).put("artist", artist).put("album", album).put("artwork", artwork).put("durationMs", duration).apply {
+    private fun knownJson() = JSONObject().put("kind", kind).put("id", id).put("title", title).put("artist", artist).put("album", album).put("artwork", artwork).put("durationMs", duration).apply {
         if(albumId.isNotBlank())put("albumId",albumId)
         if(artists.isNotEmpty())put("artistRefs",JSONArray().apply { artists.forEach { put(it.json()) } })
     }
+    fun json()=JSONObject(storageJson())
+    fun storageJson():String {
+        val known=(ExactJson.parse(knownJson().toString()) as J.Obj).fields
+        val unknown=if(opaque.isEmpty())emptyMap()else (ExactJson.parse(opaque) as J.Obj).fields
+        val merged=(unknown+known).toMutableMap()
+        val previous=(unknown["artistRefs"] as? J.Arr)?.items.orEmpty().associateBy{((it as J.Obj).fields["id"] as J.Str).value}
+        val current=(known["artistRefs"] as? J.Arr)?.items
+        if(current!=null)merged["artistRefs"]=J.Arr(current.map {item->
+            val fields=(item as J.Obj).fields;val id=(fields.getValue("id") as J.Str).value
+            J.Obj(((previous[id] as? J.Obj)?.fields?:emptyMap())+fields)
+        })else merged.remove("artistRefs")
+        return ExactJson.encode(J.Obj(merged))
+    }
     companion object {
+        fun storageSaved(raw:String):Row {
+            val all=(ExactJson.parse(raw) as? J.Obj)?.fields?:throw UserError("Unsupported local row")
+            fun text(key:String,default:String?=null):String=when(val v=all[key]){is J.Str->v.value;null->default?:throw UserError("Missing local field");else->throw UserError("Invalid local field")}
+            val kind=text("kind");val id=text("id")
+            if(kind !in setOf("track","artist","album","playlist","saved","mix","folder")||id.isBlank())throw UserError("Unsupported local media identity")
+            val refs=when(val v=all["artistRefs"]){null->emptyList();is J.Arr->v.items;else->throw UserError("Invalid artist references")}
+            val artists=refs.map {v->
+                val o=(v as? J.Obj)?.fields?:throw UserError("Invalid artist reference")
+                val artist=(o["id"] as? J.Str)?.value?.takeIf{it.isNotBlank()}?:throw UserError("Invalid artist identity")
+                ArtistRef(artist,(o["name"] as? J.Str)?.value?:if("name" !in o)""else throw UserError("Invalid artist name"))
+            }
+            val known=setOf("kind","id","title","artist","album","artwork","durationMs","albumId","artistRefs")
+            val extra=(all-known).toMutableMap()
+            if(refs.any{((it as J.Obj).fields.keys-setOf("id","name")).isNotEmpty()})extra["artistRefs"]=J.Arr(refs)
+            return Row(kind,id,text("title"),text("artist",""),text("album",""),text("artwork",""),all["durationMs"]?.let{ExactJson.int64(it)}?:0,text("albumId",""),artists,
+                if(extra.isEmpty())""else ExactJson.encode(J.Obj(extra)))
+        }
         fun saved(j: JSONObject) = Row(j.getString("kind"), j.getString("id"), j.getString("title"), j.optString("artist"), j.optString("album"), j.optString("artwork"), j.optLong("durationMs"),j.optString("albumId"),j.optJSONArray("artistRefs")?.objects().orEmpty().mapNotNull { ref -> ref.optString("id").takeIf { it.isNotBlank() }?.let { ArtistRef(it,ref.optString("name")) } })
         fun catalog(j: JSONObject, kind: String, parent: JSONObject? = null): Row {
             val artwork = j.optString("artworkURL", parent?.optString("artworkURL") ?: "").let { try { if (it.isBlank()) "" else UrlPolicy.https(it) } catch (_: Exception) { "" } }

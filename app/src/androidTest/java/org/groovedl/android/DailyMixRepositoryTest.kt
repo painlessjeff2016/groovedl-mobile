@@ -27,7 +27,7 @@ class DailyMixRepositoryTest {
         clear()
         library=LibraryStore(context);api=TidoApi(SessionStore(context))
     }
-    @After fun clear() { if(::context.isInitialized)for(name in listOf("library","daily_mixes","private_account"))context.deleteSharedPreferences(name) }
+    @After fun clear() { if(::context.isInitialized){resetMusicTestDb(context)};if(::context.isInitialized)for(name in listOf("library","daily_mixes","private_account"))context.deleteSharedPreferences(name) }
     @Test fun favouritesOnlyStarterMixPersistsWithoutCredentials() {
         library.toggle("favorites",first)
         val original=repository().getOrGenerate()
@@ -73,6 +73,7 @@ class DailyMixRepositoryTest {
         context.deleteSharedPreferences("library")
         context.getSharedPreferences("library",Context.MODE_PRIVATE).edit()
             .putString("recent",JSONArray().put(first.json()).toString()).commit()
+        resetMusicTestDb(context)
         val migrated=LibraryStore(context)
         assertEquals(listOf(first),migrated.mixRecent(System.currentTimeMillis()))
         migrated.recent(first.copy(id="new-skip"))

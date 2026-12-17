@@ -14,7 +14,7 @@ class SavedPlaylistsTest {
     private val first=Row("track","one","First","Artist")
     private val second=Row("track","two","Second","Artist")
     @Before fun setup(){context=InstrumentationRegistry.getInstrumentation().targetContext.createDeviceProtectedStorageContext();clear()}
-    @After fun clear(){if(::context.isInitialized){context.deleteSharedPreferences("saved_playlist_index");File(context.filesDir,"saved-playlists").deleteRecursively()}}
+    @After fun clear(){if(::context.isInitialized){context.deleteSharedPreferences("saved_playlist_index");resetMusicTestDb(context);File(context.filesDir,"saved-playlists").deleteRecursively()}}
     @Test fun aSavedSnapshotSurvivesMixCacheRefreshAndStoreRecreation() {
         val input=mutableListOf(first,second,first)
         val saved=SavedPlaylists(context).save("Keep this mix",input)
@@ -46,8 +46,9 @@ class SavedPlaylistsTest {
     @Test fun pathTraversalIsRejected() {
         try { SavedPlaylists(context).get("../private_account");fail() }catch(_:UserError){}
     }
-    @Test fun oversizedSnapshotsAreRejectedInsteadOfSilentlyTruncated() {
-        try { SavedPlaylists(context).save("Too many",List(501){first});fail() }catch(_:UserError){}
-        assertTrue(SavedPlaylists(context).list().isEmpty())
+    @Test fun snapshotsAboveTheOldCapRemainComplete() {
+        val saved=SavedPlaylists(context).save("More than 500",List(501){first})
+        assertEquals(501,SavedPlaylists(context).get(saved.id)!!.tracks.size)
+        assertEquals(501,saved.occurrenceIds.toSet().size)
     }
 }

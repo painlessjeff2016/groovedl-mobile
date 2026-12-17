@@ -1,34 +1,24 @@
 package org.groovedl.android
 
 import android.content.Context
-import org.json.JSONArray
 
-class LibraryStore(context: Context) {
+/** Existing app facade; storage is transactional and never inferred from provider/server login. */
+class LibraryStore(context:Context, val scope:String=LocalMusicDatabase.UNOWNED) {
+    val database=LocalMusicDatabase(context)
     val tasteRevision=java.util.concurrent.atomic.AtomicLong(0)
-    private val prefs = context.getSharedPreferences("library", Context.MODE_PRIVATE)
-    init {
-        if(!prefs.contains("mix_legacy_at")) prefs.edit()
-            .putLong("mix_legacy_at",System.currentTimeMillis())
-            .putString("mix_legacy_recent",prefs.getString("recent","[]")).apply()
-    }
-    @Synchronized fun mixRecent(now:Long=System.currentTimeMillis()):List<Row> = try {
-        if(now-prefs.getLong("mix_legacy_at",0) !in 0..30*86_400_000L) emptyList()
-        else JSONArray(prefs.getString("mix_legacy_recent","[]")).objects().map { Row.saved(it) }
-    } catch(_:Exception){emptyList()}
-    @Synchronized fun list(key: String): List<Row> = try { JSONArray(prefs.getString(key, "[]")).objects().map { Row.saved(it) } } catch (_: Exception) { emptyList() }
-    @Synchronized fun save(key: String, rows: List<Row>) { prefs.edit().putString(key, JSONArray().apply { rows.take(500).forEach { put(it.json()) } }.toString()).apply() }
-    @Synchronized fun toggle(key: String, row: Row): Boolean {
-        val old = list(key); val added = old.none { it.key == row.key }
-        save(key, if (added) listOf(row) + old else old.filter { it.key != row.key }); if(key=="favorites"||key=="artists")tasteRevision.incrementAndGet(); return added
-    }
-    @Synchronized fun recent(row: Row) { save("recent", listOf(row) + list("recent").filter { it.key != row.key }) }
-    @Synchronized fun history(): List<ListenEvent> = try {
-        JSONArray(prefs.getString("listening_history","[]")).objects().mapNotNull { try { ListenEvent.parse(it) } catch(_:Exception){null} }.take(1000)
-    } catch(_:Exception){emptyList()}
-    @Synchronized fun listened(row: Row, at: Long, heardMs: Long) {
-        val events=listOf(ListenEvent(row,at,heardMs))+history()
-        prefs.edit().putString("listening_history",JSONArray().apply { events.take(1000).forEach { put(it.json()) } }.toString()).apply()
+    fun mixRecent(now:Long=System.currentTimeMillis()):List<Row> = if(scope==LocalMusicDatabase.UNOWNED)database.mixRecent(now)else emptyList()
+    fun list(key:String):List<Row> = database.library(scope,key)
+    fun save(key:String,rows:List<Row>) {database.saveLibrary(scope,key,rows)}
+    fun toggle(key:String,row:Row):Boolean = database.toggle(scope,key,row).also {if(key=="favorites"||key=="artists")tasteRevision.incrementAndGet()}
+    fun recent(row:Row) {database.recent(scope,row)}
+    fun history():List<ListenEvent> = database.records(scope,"history").map { record->
+        val o=jsonObject(record.payload)
+        ListenEvent(Row.storageSaved(org.groovedl.server.ExactJson.encode(o.getValue("track"))),o.number("at_ms"),o.number("heard_ms"))
+    }.sortedByDescending {it.at}.take(1000) // Scoring view only; durable history/outbox is never evicted.
+    fun listened(row:Row,at:Long,heardMs:Long) { record(QualifiedListen(uuid(),row,at,heardMs,null)) }
+    fun record(event:QualifiedListen) {
+        database.recordHistory(scope,event.id,event.row,event.at,event.heardMs,event.durationMs,queueContext=event.context)
         tasteRevision.incrementAndGet()
     }
-    fun find(key: String): Row? = sequenceOf("favorites", "artists", "recent", "albums", "queue").flatMap { list(it).asSequence() }.firstOrNull { it.key == key }
+    fun find(key:String):Row?=sequenceOf("favorites","artists","recent","albums","queue").flatMap{list(it).asSequence()}.firstOrNull{it.key==key}
 }

@@ -1,7 +1,9 @@
 # GrooveDL Server foundation — Phase A
 
-This module is deliberately **not a dependency of the application**. It has no
-Application hook, WorkManager job, UI, playback adapter or resource synchronization.
+Phase A introduced this module without an application dependency. Phase B uses
+its local-only exact JSON and independent installation identity primitives; see
+[the Phase B storage report](../docs/LOCAL_PERSISTENCE_PHASE_B.md). It has no server
+Application hook, WorkManager job, authentication UI, playback adapter or resource synchronization.
 `ServerSessionManager.liveSynchronizationAllowed` is unconditionally false.
 
 See [the architecture and review handoff](../docs/SERVER_FOUNDATION_PHASE_A.md).

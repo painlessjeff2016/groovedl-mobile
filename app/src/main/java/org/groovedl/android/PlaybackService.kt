@@ -58,10 +58,24 @@ class PlaybackService : MediaLibraryService() {
         val data = OkHttpDataSource.Factory(app.api.mediaClient)
         player = ExoPlayer.Builder(this).setMediaSourceFactory(TidoMediaSource.Factory(app, DefaultMediaSourceFactory(data))).build()
         player.setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
-        historyTracker=ListeningTracker { row,at,heard -> app.executor.execute { app.library.listened(row,at,heard) } }
+        restorePlayback()
+        val initialContext=listeningContext()
+        historyTracker=ListeningTracker.durable(initial=app.library.database.listening(app.library.scope,initialContext),
+            pending=app.library.database.pendingListening(app.library.scope),checkpoint={ checkpoint->
+                try{app.library.database.saveListening(app.library.scope,checkpoint)}catch(_:Exception){
+                    android.util.Log.e("GrooveDL","Listening checkpoint could not be confirmed; playback continues.")
+                    continuationMessage="Listening checkpoint could not be saved; retrying."
+                }
+            }) { event ->
+            try { app.library.record(event);true }
+            catch (_: Exception) {
+                android.util.Log.e("GrooveDL", "Local listening history write failed; frozen event will be retried.")
+                continuationMessage="Listening history could not be saved; retrying."
+                false
+            }
+        }
         historyHandler.postDelayed(historyTick,1000)
         player.setHandleAudioBecomingNoisy(true); player.setWakeMode(C.WAKE_MODE_LOCAL)
-        restorePlayback()
         player.addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 updateHistory();checkContinuation();publishQuality()
@@ -77,23 +91,39 @@ class PlaybackService : MediaLibraryService() {
             override fun onPositionDiscontinuity(oldPosition:Player.PositionInfo,newPosition:Player.PositionInfo,reason:Int) {
                 if(reason==Player.DISCONTINUITY_REASON_SEEK)queueRevision++
             }
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { updateHistory(true);recorded = false; record() }
-            override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) record() }
-            private fun record() {
-                if (recorded || !player.isPlaying) return
-                val row = player.currentMediaItem?.mediaId?.let { app.api.rows[it] ?: app.library.find(it) } ?: return
-                app.library.recent(row); recorded = true
-            }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { updateHistory(true);recorded = false; recordRecent() }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) recordRecent() }
+
         })
         val activity = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         librarySession = MediaLibrarySession.Builder(this, player, Callback()).setSessionActivity(activity).build()
     }
+    private fun recordRecent() {
+        if(recorded||!player.isPlaying)return
+        try {
+            val row=player.currentMediaItem?.mediaId?.let{app.api.rows[it]?:app.library.find(it)}?:return
+            app.library.recent(row);recorded=true
+        }catch(_:Exception){
+            android.util.Log.e("GrooveDL","Recent music write could not be confirmed; playback continues.")
+            continuationMessage="Recent music could not be saved; retrying."
+        }
+    }
     private val historyTick=object:Runnable {
-        override fun run() { historyTracker.tick(SystemClock.elapsedRealtime(),System.currentTimeMillis());checkContinuation();publishQuality();if(player.isPlaying&&SystemClock.elapsedRealtime()-lastCheckpointAt>=5000)savePlayback();historyHandler.postDelayed(this,1000) }
+        override fun run() { recordRecent();historyTracker.tick(SystemClock.elapsedRealtime(),System.currentTimeMillis());checkContinuation();publishQuality();if(player.isPlaying&&SystemClock.elapsedRealtime()-lastCheckpointAt>=5000)savePlayback();historyHandler.postDelayed(this,1000) }
     }
     private fun updateHistory(transition:Boolean=false) {
         val row=player.currentMediaItem?.mediaId?.let { app.api.rows[it]?:app.library.find(it) }
-        historyTracker.state(row,player.duration,player.isPlaying,SystemClock.elapsedRealtime(),System.currentTimeMillis(),transition)
+        historyTracker.state(row,player.duration,player.isPlaying,SystemClock.elapsedRealtime(),System.currentTimeMillis(),transition,listeningContext())
+    }
+    private fun listeningContext():String {
+        val digest=java.security.MessageDigest.getInstance("SHA-256")
+        digest.update(player.currentMediaItemIndex.toString().toByteArray(Charsets.UTF_8))
+        for(i in 0 until player.mediaItemCount) {
+            val bytes=player.getMediaItemAt(i).mediaId.toByteArray(Charsets.UTF_8)
+            digest.update(java.nio.ByteBuffer.allocate(4).putInt(bytes.size).array());digest.update(bytes)
+        }
+        // A queue-context fence only; the listening identity itself is a random durable UUID.
+        return digest.digest().joinToString(""){"%02x".format(it)}
     }
     private fun publishQuality() {
         val id = player.currentMediaItem?.mediaId.orEmpty()

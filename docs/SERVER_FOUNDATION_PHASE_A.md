@@ -1,5 +1,8 @@
 # 0.9.0 Phase A: independent server foundation
 
+This document records the accepted Phase A baseline. For the subsequent local-only
+application dependency and persistence changes, see [Phase B](LOCAL_PERSISTENCE_PHASE_B.md).
+
 Review baseline: Android `2ff5863c8c54e496072a6d4fb8547e51264722cd`.
 Server runtime: `24ba7894049c2684775121bd0989be40372f3b49`.
 Contract: `0.4.5-draft`. Scope follows

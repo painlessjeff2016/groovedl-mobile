@@ -274,7 +274,12 @@ class MainActivity : ComponentActivity() {
         updatePlayer()
     }
 
+    private var rowWindow=0
+    private var rowWindowKey=""
     private fun renderPage() {
+        val key="${page.section}/${page.collection}/${page.parent?.key}/${page.title}"
+        if(key!=rowWindowKey){rowWindow=0;rowWindowKey=key}
+        rowWindow=rowWindow.coerceAtMost(((page.rows.size-1).coerceAtLeast(0)/200)*200)
         heading.text=if(page.parent!=null) when(page.parent?.kind){"artist"->"Artist";"album"->"Album";"mix"->"Made for you";"station"->"Radio";else->"Playlist"} else page.title
         eyebrow.text=if(page.section=="search") "EXPLORE TIDO" else "YOUR MUSIC"
         backButton.visibility=if(history.isEmpty())View.GONE else View.VISIBLE
@@ -286,8 +291,15 @@ class MainActivity : ComponentActivity() {
             if(page.rows.isEmpty()&&page.collection=="artists")emptyState("Keep your artists close","Tap Favourite artist on an artist's page, or long-press an artist to save their discography here.")
             else if(page.rows.isEmpty()) emptyState(if(page.section=="search")"Find your sound" else if(page.section=="queue")"The queue is quiet" else "A little room for music",
                 if(page.section=="search")"Search Tido for a favourite artist, a song, or your next great album." else "Find music in Search, then save it or add it to the queue.")
-            else if(page.rows.all { it.kind=="album"||it.kind=="playlist" }) albumGrid(page.rows)
-            else page.rows.forEachIndexed { index,row -> songRow(row,index) }
+            else if(page.rows.all { it.kind=="album"||it.kind=="playlist" }) albumGrid(page.rows.drop(rowWindow).take(200))
+            else page.rows.drop(rowWindow).take(200).forEachIndexed { index,row -> songRow(row,index+rowWindow) }
+            if(page.rows.size>200) {
+                val paging=horizontal()
+                if(rowWindow>0)paging.addView(pill("Previous 200",false){rowWindow-=200;renderPage()},lp(-2,42))
+                paging.addView(label("${rowWindow+1}–${minOf(rowWindow+200,page.rows.size)} of ${page.rows.size}",12,muted),LinearLayout.LayoutParams(0,-2,1f))
+                if(rowWindow+200<page.rows.size)paging.addView(pill("Next 200",false){rowWindow+=200;renderPage()},lp(-2,42))
+                body.addView(paging)
+            }
         }
         scroll.scrollTo(0,0)
     }
@@ -304,6 +316,17 @@ class MainActivity : ComponentActivity() {
         libraryLink("queue","Playlists","Mixes you’ve saved to keep","saved_playlists")
         libraryLink("album","Saved albums","A collection worth listening to","albums")
         libraryLink("clock","Recently played","Pick up where you left off","recent")
+        body.addView(pill("Local data review",false) {
+            val db=app.library.database
+            val recoveries=db.recovery()
+            AlertDialog.Builder(this).setTitle("Local data review").setMessage(
+                "Local music remains unowned and offline. Signing in never assigns it to a server account.\n\n"+
+                "Saved playlists: ${db.records(LocalMusicDatabase.UNOWNED,"playlist").size}\n"+
+                "Retained listening events: ${db.records(LocalMusicDatabase.UNOWNED,"history").size}\n\n"+
+                if(recoveries.isEmpty())"No legacy recovery items. Original migration snapshots are retained."
+                else recoveries.joinToString("\n\n"){it.source+": "+it.reason}
+            ).setPositiveButton("Done",null).show()
+        },lp(-2,42))
         val recent=app.library.list("recent").take(5)
         if(recent.isNotEmpty()) { sectionLabel("On repeat");recent.forEachIndexed { index,row -> songRow(row,index) } }
         val albums=app.library.list("albums").take(4)
@@ -402,8 +425,10 @@ class MainActivity : ComponentActivity() {
             val album=page.parent!!
             lateinit var button:ImageButton
             button=icon("heart","Save or remove album") {
-                app.library.toggle("albums",album);bindFavourite(button,"albums",album,"album")
-                status.text=if(button.isSelected)"Album saved to your library."else"Album removed from your library."
+                if(localToggle("albums",album)!=null) {
+                    bindFavourite(button,"albums",album,"album")
+                    status.text=if(button.isSelected)"Album saved to your library."else"Album removed from your library."
+                }
             }
             bindFavourite(button,"albums",album,"album");row.addView(button,lp(48,46))
         }
@@ -560,7 +585,7 @@ class MainActivity : ComponentActivity() {
         fun action(title:String,run:()->Unit){actions.add(title to run)}
         action("Play next") { app.api.rows[row.key]=row;controller?.let { it.addMediaItem((it.currentMediaItemIndex+1).coerceIn(0,it.mediaItemCount),row.mediaItem()) };status.text="Playing next: ${row.title}" }
         action("Add to queue") { app.api.rows[row.key]=row;controller?.addMediaItem(row.mediaItem());status.text="Added to queue: ${row.title}" }
-        action(if(saved)"Remove favourite"else"Add to favourites") { app.library.toggle("favorites",row);status.text="Favourites updated.";updatePlayer();if(page.home)refreshDailyMixes() }
+        action(if(saved)"Remove favourite"else"Add to favourites") { if(localToggle("favorites",row)==null)return@action;status.text="Favourites updated.";updatePlayer();if(page.home)refreshDailyMixes() }
         if(row.album.isNotBlank()||row.albumId.isNotBlank())action("View album"){viewAlbum(row)}
         if(row.artist.isNotBlank()||row.artists.isNotEmpty())action("View artist"){viewArtist(row)}
         action("Start song radio"){startRadio(RadioSeed.song(row),row)}
@@ -610,9 +635,13 @@ class MainActivity : ComponentActivity() {
             }.setNegativeButton("Cancel",null).show()
         }.show()
     }
+    private fun localToggle(key:String,row:Row):Boolean? = try {app.library.toggle(key,row)}catch(_:Exception) {
+        status.text="Local write could not be confirmed. Reopen the library before retrying."
+        null
+    }
     private fun toggleArtist(row:Row) {
         app.api.rows[row.key]=row
-        val added=app.library.toggle("artists",row)
+        val added=localToggle("artists",row)?:return
         if(page.parent?.key==row.key)renderPage()
         else if(page.collection=="artists"){page=page.copy(rows=app.library.list("artists"));renderPage()}
         status.text=if(added)"${row.title} added to favourite artists."else"${row.title} removed from favourite artists."
@@ -626,9 +655,9 @@ class MainActivity : ComponentActivity() {
     private fun albumMenu(row:Row) {
         if(row.kind=="saved"){playlistMenu(row);return}
         if(row.kind!="album")return
-        val added=app.library.toggle("albums",row);status.text=if(added)"Album saved to your library."else"Album removed from your library."
+        val added=localToggle("albums",row)?:return;status.text=if(added)"Album saved to your library."else"Album removed from your library."
     }
-    private fun toggleFavourite() { currentRow()?.let { val added=app.library.toggle("favorites",it);status.text=if(added)"Saved to favourites."else"Removed from favourites.";updatePlayer();if(page.home)refreshDailyMixes() } }
+    private fun toggleFavourite() { currentRow()?.let { val added=localToggle("favorites",it)?:return@let;status.text=if(added)"Saved to favourites."else"Removed from favourites.";updatePlayer();if(page.home)refreshDailyMixes() } }
     private fun expandPlayer() {
         (getSystemService(INPUT_METHOD_SERVICE)as InputMethodManager).hideSoftInputFromWindow(query.windowToken,0)
         shell.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS

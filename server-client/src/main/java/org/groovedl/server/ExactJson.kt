@@ -104,9 +104,27 @@ object ExactJson {
                 'f' -> { if (!text.startsWith("false", at)) fail(); at += 5; JsonValue.Bool(false) }
                 'n' -> { if (!text.startsWith("null", at)) fail(); at += 4; JsonValue.Null }
                 else -> {
-                    val match = Regex("-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?").find(text, at)
-                    if (match == null || match.range.first != at) fail()
-                    at = match.range.last + 1; JsonValue.Num(match.value)
+                    // Android ICU's regex matcher copies the entire input on reset. Matching
+                    // every number against a multi-MiB playlist makes parsing quadratic.
+                    val start=at
+                    if(text[at]=='-')at++
+                    if(at>=text.length)fail()
+                    if(text[at]=='0')at++ else {
+                        if(text[at] !in '1'..'9')fail()
+                        while(at<text.length&&text[at] in '0'..'9')at++
+                    }
+                    if(at<text.length&&text[at]=='.') {
+                        at++;val digits=at
+                        while(at<text.length&&text[at] in '0'..'9')at++
+                        if(at==digits)fail()
+                    }
+                    if(at<text.length&&text[at] in "eE") {
+                        at++;if(at<text.length&&text[at] in "+-")at++
+                        val digits=at
+                        while(at<text.length&&text[at] in '0'..'9')at++
+                        if(at==digits)fail()
+                    }
+                    JsonValue.Num(text.substring(start,at))
                 }
             }
         }

@@ -17,7 +17,7 @@ class FavouriteArtistsStoreTest {
         assumeTrue(Build.MODEL.contains("sdk",true)||Build.FINGERPRINT.contains("generic"))
         context=InstrumentationRegistry.getInstrumentation().targetContext.createDeviceProtectedStorageContext();clear()
     }
-    @After fun clear(){if(::context.isInitialized)context.getSharedPreferences("library",Context.MODE_PRIVATE).edit().clear().commit()}
+    @After fun clear(){if(::context.isInitialized)context.getSharedPreferences("library",Context.MODE_PRIVATE).edit().clear().commit().also{resetMusicTestDb(context)}}
     @Test fun savedArtistsKeepTheirCanonicalIdAndArtworkAcrossStoreInstances() {
         assertTrue(LibraryStore(context).toggle("artists",artist))
         val restored=LibraryStore(context)
