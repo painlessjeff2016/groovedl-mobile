@@ -258,7 +258,13 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
         val old=find(db,UNOWNED,collection,id)?.takeUnless{it.deleted}?:throw UserError("Unowned record not found")
         if(old.revision!=expectedRevision)throw UserError("Unowned data changed; review again before assigning ownership.")
         if(collection=="library"&&id in setOf("queue","recent"))throw UserError("Playback and recents remain local.")
-        if(collection=="history" && jsonObject(old.payload).text("provenance")!="measured")throw UserError("Historical/restored event requires identity review; preserved locally.")
+        if(collection=="history") {
+            if(jsonObject(old.payload).text("provenance")!="measured")throw UserError("Historical/restored event requires identity review; preserved locally.")
+            // Adoption is a history creation route too. Resolve both scopes before any write;
+            // contradictory source evidence freezes, and even exact target reservations need review.
+            checkReservation(historyReservation(db,UNOWNED,id),old.payload)
+            if(historyReservation(db,partition,id)!=null)throw UserError("Target listening identity is reserved; explicit conflict review required.")
+        }
         if(find(db,partition,collection,id)!=null)throw UserError("Target already exists; explicit conflict review required")
         // Copy-on-review keeps the original unowned data recoverable. Never silently move or rebase.
         write(db,partition,collection,id,old.payload,entries(db,UNOWNED,collection,id))

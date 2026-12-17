@@ -180,6 +180,118 @@ class PhaseBCorrectionsTest {
         }finally{Os.chmod(directory.path,448);c.dispose()}
     }
 
+    /** Compare every persisted value, including archived blobs, not just row counts. */
+    private fun snapshot(c:Context):List<String> {
+        val result=mutableListOf<String>()
+        sql(c){db->
+            for(table in listOf("meta","partitions","records","entries","outbox","outbox_entries","sources","source_chunks","recovery","sqlite_sequence")) {
+                db.rawQuery("SELECT * FROM $table",null).use{cursor->while(cursor.moveToNext()) {
+                    val values=(0 until cursor.columnCount).map{i->when(cursor.getType(i)) {
+                        android.database.Cursor.FIELD_TYPE_NULL->"null"
+                        android.database.Cursor.FIELD_TYPE_BLOB->"blob:"+android.util.Base64.encodeToString(cursor.getBlob(i),android.util.Base64.NO_WRAP)
+                        else->"${cursor.getType(i)}:"+cursor.getString(i)
+                    }}
+                    result+=table+values.toString()
+                }}
+            }
+        }
+        return result.sorted()
+    }
+    private fun injectPending(c:Context,scope:String,e:QualifiedListen)=sql(c){db->
+        db.execSQL("INSERT INTO meta VALUES(?,?)",arrayOf("listen-pending/$scope/${e.id}",JSONObject().put("id",e.id).put("track",e.row.json()).put("at",e.at).put("heard",e.heardMs).put("duration",e.durationMs?:JSONObject.NULL).put("context",e.context).toString()))
+    }
+    private fun injectQuarantine(c:Context,scope:String,id:String,payload:String)=sql(c){db->
+        val source="unqualified-event/$scope/$id"
+        val bytes=payload.toByteArray(Charsets.UTF_8)
+        val digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it)}
+        db.execSQL("INSERT INTO sources VALUES(?,?)",arrayOf(source,digest))
+        db.execSQL("INSERT INTO source_chunks VALUES(?,?,?,?)",arrayOf<Any>(source,digest,0,bytes))
+        db.execSQL("INSERT INTO recovery VALUES(?,?,?)",arrayOf(source,digest,"Retained terminal evidence"))
+    }
+
+    @Test fun adoptionRejectsEveryExistingDestinationReservationWithoutChangingEvidence() {
+        for(kind in listOf("pending-conflict","pending-exact","quarantine-conflict","quarantine-exact","committed-conflict","committed-exact")) {
+            val c=fixture()
+            try {
+                var db=LocalMusicDatabase(c);val a=scope(db)
+                val e=QualifiedListen(uuid(),row,System.currentTimeMillis(),30000,null,"adoption")
+                record(db,LocalMusicDatabase.UNOWNED,e)
+                val payload=db.get(LocalMusicDatabase.UNOWNED,"history",e.id)!!.payload
+                // Preserve an unrelated destination outbox operation as well.
+                db.saveLibrary(a,"favorites",listOf(row))
+                val target=if(kind.endsWith("exact"))e else e.copy(heardMs=30001)
+                when {
+                    kind.startsWith("pending")->db.saveListening(a,cursor(target))
+                    kind=="quarantine-conflict"->record(db,a,e.copy(heardMs=999))
+                    kind=="quarantine-exact"->injectQuarantine(c,a,e.id,payload) // retained pre-correction terminal state
+                    else->record(db,a,target)
+                }
+                db.close();val before=snapshot(c)
+                repeat(2) {
+                    db=LocalMusicDatabase(c)
+                    reject{db.adopt("history",e.id,a,true,1)}
+                    db.close();assertEquals(kind,before,snapshot(c))
+                }
+            }finally{c.dispose()}
+        }
+    }
+
+    @Test fun adoptionFreezesContradictorySourceJournalAndQuarantineAcrossReopen() {
+        for(kind in listOf("pending","quarantine")) {
+            val c=fixture()
+            try {
+                var db=LocalMusicDatabase(c);val a=scope(db)
+                val e=QualifiedListen(uuid(),row,System.currentTimeMillis(),30000,null,"source")
+                record(db,LocalMusicDatabase.UNOWNED,e)
+                if(kind=="pending")injectPending(c,LocalMusicDatabase.UNOWNED,e.copy(heardMs=30001))
+                else {
+                    // Produce a genuine differently qualified payload in an independent scope,
+                    // then retain it as contradictory source quarantine evidence.
+                    val b=scope(db,"B");record(db,b,e.copy(heardMs=30001))
+                    injectQuarantine(c,LocalMusicDatabase.UNOWNED,e.id,db.get(b,"history",e.id)!!.payload)
+                }
+                db.close();val before=snapshot(c)
+                repeat(2) {
+                    db=LocalMusicDatabase(c);reject{db.adopt("history",e.id,a,true,1)}
+                    assertNull(db.get(a,"history",e.id));assertTrue(db.outbox(a).isEmpty())
+                    db.close();assertEquals(kind,before,snapshot(c))
+                }
+            }finally{c.dispose()}
+        }
+    }
+
+    @Test fun confirmedAdoptionIntoPristineAccountsPreservesSourceAndScopeIndependence() {
+        val c=fixture()
+        try {
+            var db=LocalMusicDatabase(c);val a=scope(db);val b=scope(db,"B")
+            val e=QualifiedListen(uuid(),row,System.currentTimeMillis(),30000,null,"source")
+            record(db,LocalMusicDatabase.UNOWNED,e)
+            val source=db.get(LocalMusicDatabase.UNOWNED,"history",e.id)!!
+            // A consistent pre-correction pending copy at the source is retained, never moved.
+            injectPending(c,LocalMusicDatabase.UNOWNED,e)
+            db=LocalMusicDatabase(c)
+            reject{db.adopt("history",e.id,a,false,source.revision)}
+            reject{db.adopt("history",e.id,a,true,source.revision+1)}
+            for(target in listOf(a,b)) {
+                val adopted=db.adopt("history",e.id,target,true,source.revision)
+                assertEquals(source.payload,adopted.payload)
+                assertEquals(1,db.outbox(target).size)
+                reject{db.adopt("history",e.id,target,true,source.revision)}
+            }
+            assertEquals(source,db.get(LocalMusicDatabase.UNOWNED,"history",e.id))
+            assertEquals(listOf(e),db.pendingListening(LocalMusicDatabase.UNOWNED))
+            assertTrue(db.outbox(LocalMusicDatabase.UNOWNED).isEmpty())
+            db.close();db=LocalMusicDatabase(c)
+            assertEquals(listOf(e),db.pendingListening(LocalMusicDatabase.UNOWNED))
+            for(target in listOf(a,b)) {
+                assertEquals(source.payload,db.get(target,"history",e.id)!!.payload)
+                assertEquals(1,db.outbox(target).size)
+                reject{db.adopt("history",e.id,target,true,source.revision)}
+            }
+            db.close()
+        }finally{c.dispose()}
+    }
+
     @Test fun knownOutboxOperationCannotBeReadThroughAnotherScope() {
         val c=fixture()
         try {

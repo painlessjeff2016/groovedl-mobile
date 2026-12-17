@@ -327,3 +327,30 @@ unrelated SystemUI ANR owned window focus; after restoring the disposable
 emulator's SystemUI, its isolated run and the complete 55-test rerun passed,
 without changing app code or assertions for that failure. Physical-device key
 hardware and hardware power-loss durability remain unverified.
+
+## Adoption reservation correction after a71c775
+
+Explicit history adoption now resolves the complete source and destination
+reservation inside its existing SQLite transaction. Contradictory source history,
+journal or quarantine freezes before writing. Any destination reservation,
+including an exact pending, committed or quarantined payload, requires explicit
+conflict review and is rejected conservatively in Phase B. Adoption never moves,
+deletes or promotes pending/quarantined evidence. Ordinary confirmed copying
+into pristine account partitions still preserves the original source and creates
+one independent outbox operation per account. Confirmation, reviewed revision
+and legacy provenance guards are unchanged.
+
+Three new instrumentation methods exercise six destination reservation variants
+(pending/quarantine/committed, exact/conflicting), contradictory source journal
+and quarantine, repeated rejection across reopen, and successful confirmed
+copying into two pristine accounts with a consistent retained source journal.
+Rejection compares every durable table value, including archive blobs and outbox
+snapshots, before and after reopening. This uses synthetic isolated storage only;
+no schema, provider, playback or synchronization behavior is changed.
+
+Validation for this correction: 25 persistence/correction instrumentation tests
+and 33 remaining existing app instrumentation tests passed on the disposable
+emulator (58 total). App/foundation JVM validation (96 + 41), both lint tasks,
+debug and instrumentation assembly passed; unchanged foundation tasks reused
+local Gradle results. All five Python fixture-tool tests passed. Physical-device
+and hardware power-loss checks remain unperformed; Phase C remains gated.
