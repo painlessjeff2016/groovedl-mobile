@@ -19,6 +19,6 @@ internal fun resetMusicTestDb(context:Context) {
     val file=LocalMusicDatabase.file(context)
     if(file.exists())android.database.sqlite.SQLiteDatabase.openDatabase(file.path,null,android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use { db->
         db.beginTransaction()
-        try {for(table in listOf("meta","partitions","records","entries","outbox","outbox_entries","sources","source_chunks","recovery"))db.execSQL("DELETE FROM $table");db.setTransactionSuccessful()}finally{db.endTransaction()}
+        try {for(table in listOf("meta","partitions","records","entries","outbox","outbox_entries","sources","source_chunks","recovery","sqlite_sequence"))db.execSQL("DELETE FROM $table");db.setTransactionSuccessful()}finally{db.endTransaction()}
     }
 }

@@ -259,3 +259,71 @@ are visible constraints, not silent truncation, guessed mapping or automatic
 account assignment. Hardware-backed device keys, abrupt hardware power loss,
 real-user upgrade and real-provider/live-server smoke tests remain unperformed
 and unauthorized. No server changes or new wire contract are proposed here.
+
+## Independent review corrections to 58cbbe6
+
+B1: independent library entries are preflighted individually against the temporary
+512 KiB per-value bound. Unsupported/oversized occurrences retain their source
+index and exact archived input; supported siblings remain active in their original
+relative order, with exact metadata and stable IDs after reopen. A playlist with
+an unsupported occurrence remains blocked as a whole, explicitly labelled
+`Blocked playlist ... entire snapshot retained` in Local data review. It is never
+presented as a shortened authoritative/playable playlist.
+
+B2: journal, committed history and terminal quarantine are resolved as a single
+immutable reservation inside the same SQLite write transaction. Pending payloads
+are compared in the canonical measured-event representation (queue context is
+local fencing metadata, not event identity); the original frozen journal/context
+is retained. A conflicting reuse cannot score, queue, replace or delete original
+evidence. Exact pending retries remain pending, exact committed/quarantined
+retries are terminal/idempotent, and stale exact journal writes after a terminal
+result cannot recreate pending work. Conflicting duplicate UUIDs in one pending
+batch are rejected before any cursor/journal writes. Scope is part of identity.
+Existing inconsistent pre-correction combinations freeze for explicit review;
+this patch does not guess a winner or reconstruct evidence already lost before
+these protections existed. No new table or destructive/backfill migration is
+needed: the retained v1 surfaces themselves reserve the UUID.
+
+B3: a missing completion marker is accepted only when all schema-v1 durable
+surfaces are pristine: meta, partitions, records, entries, outbox, outbox_entries,
+sources, source_chunks, recovery, and sqlite_sequence. Even identity-only,
+retry-only, cursor-only or outbox-sequence-only remnants require recovery, before
+installation assignment, source import or marker writes. Tests compare retained
+table contents/counts and the independent installation file after rejection.
+A missing legacy playlist directory is valid; an existing non-directory or a
+failed directory listing stops initialization without treating it as empty.
+The regression uses an actual unreadable synthetic directory and restores only
+that fixture's permissions afterward.
+
+Snapshot access is now `outboxEntries(scope, operationId)`, joining the immutable
+entries to the parent operation on the requested partition and UUID. A known
+operation UUID from another partition yields no entries; ordering is unchanged.
+
+Playlist document ordering is separate from occurrence ordering: current document
+lists use local record rowid descending. Initial migration visits primary filenames
+in ascending order, so migrated documents initially appear in reverse filename
+order; legacy index document order is archived but is not reproduced in the active
+list. Editing a document can promote it because the current writer replaces its
+record. This is an explicit local presentation policy, not a claim that legacy
+index order was preserved. Track occurrence order/identity is preserved and tested.
+
+The seven PhaseBCorrectionsTest methods cover mixed valid/oversized/valid input
+through the existing facade and actual page renderer, whole-playlist blocking,
+exact recovery bytes and reopen, pending-versus-valid and quarantine-versus-valid
+UUID conflicts, exact retries after reopen, stale journal writes after commit,
+conflicting pre-correction surfaces, 11 partial-restore variants, unreadable
+sources, and wrong-scope known-operation access. Existing regression tests remain
+required; final counts, exact commit and CI are reported on issues #1 and #6.
+Phase C, real-user migration and all deployment/live-sync gates remain unchanged.
+
+Correction validation: app and foundation JVM suites (96 + 41 tests), five Python
+fixture tests, debug/instrumentation assembly and both lint tasks passed. The
+disposable emulator passed 55 main instrumentation tests, three foundation
+secure-storage tests, four playback restart stages and the Phase B post-kill
+verifier (63 successful test executions). The held seed process was deliberately
+force-stopped after its committed status; that termination is not counted as a
+passing test. The unchanged mini-player touch test initially failed while an
+unrelated SystemUI ANR owned window focus; after restoring the disposable
+emulator's SystemUI, its isolated run and the complete 55-test rerun passed,
+without changing app code or assertions for that failure. Physical-device key
+hardware and hardware power-loss durability remain unverified.

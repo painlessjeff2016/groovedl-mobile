@@ -224,13 +224,13 @@ class LocalPersistenceTest {
             try{db.adopt("library","favorites",a,false,1);fail()}catch(_:UserError){}
             db.adopt("library","favorites",a,true,1)
             assertEquals(2,db.library(LocalMusicDatabase.UNOWNED,"favorites").size)
-            val initial=db.outbox(a).single();val firstEntries=db.outboxEntries(initial.id)
+            val initial=db.outbox(a).single();val firstEntries=db.outboxEntries(a,initial.id)
             val owned=LibraryStore(c,a);assertTrue(owned.mixRecent().isEmpty());assertEquals(1,library.mixRecent().size)
             owned.toggle("favorites",row.copy(id="new"))
-            assertEquals(2,db.outbox(a).size);assertEquals(firstEntries,db.outboxEntries(initial.id))
+            assertEquals(2,db.outbox(a).size);assertEquals(firstEntries,db.outboxEntries(a,initial.id))
             for(other in listOf(b,generation,host,deployment))assertTrue(db.outbox(other).isEmpty())
             val ops=db.outbox(a);db.close();val reopened=LocalMusicDatabase(c)
-            assertEquals(ops,reopened.outbox(a));assertEquals(firstEntries,reopened.outboxEntries(initial.id));reopened.close()
+            assertEquals(ops,reopened.outbox(a));assertEquals(firstEntries,reopened.outboxEntries(a,initial.id));reopened.close()
         }finally{c.dispose()}
     }
     @Test fun failedTransactionsLeaveNeitherEditNorOutboxAndConcurrentWritersDoNotLoseEdits() {

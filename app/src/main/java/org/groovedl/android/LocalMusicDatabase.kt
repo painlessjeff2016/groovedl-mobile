@@ -26,6 +26,8 @@ data class RecoveryItem(val source:String,val digest:String,val reason:String)
 class LocalMusicDatabase(private val context:Context, private val checkpoint:(String)->Unit = {}) {
     companion object {
         const val UNOWNED="unowned"
+        private const val VALUE_LIMIT=512*1024
+        private val durableTables=listOf("meta","partitions","records","entries","outbox","outbox_entries","sources","source_chunks","recovery","sqlite_sequence")
         private val locks=ConcurrentHashMap<String,Any>()
         private val handles=ConcurrentHashMap<String,MutableSet<SQLiteOpenHelper>>()
         fun file(context:Context)=File(context.noBackupFilesDir,"local-music-v1.sqlite")
@@ -86,7 +88,12 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
         val prefs=context.getSharedPreferences("library",Context.MODE_PRIVATE)
         val decoded=prefs.all.filterValues {it is String}.map {(key,v)->"library/$key" to (v as String).toByteArray(Charsets.UTF_8)}
         val index=context.getSharedPreferences("saved_playlist_index",Context.MODE_PRIVATE).getString("rows",null)?.let{listOf("playlist-index/rows" to it.toByteArray(Charsets.UTF_8))}.orEmpty()
-        val files=File(context.filesDir,"saved-playlists").listFiles().orEmpty().filter{it.isFile}.sortedBy{it.name}.map {"playlist/${it.name}" to it.readBytes()}
+        val directory=File(context.filesDir,"saved-playlists")
+        val listing=if(!directory.exists())emptyArray()else {
+            if(!directory.isDirectory)throw java.io.IOException("Legacy playlist source is not a directory; data retained.")
+            directory.listFiles()?:throw java.io.IOException("Could not list legacy playlists; data retained.")
+        }
+        val files=listing.filter{it.isFile}.sortedBy{it.name}.map {"playlist/${it.name}" to it.readBytes()}
         val xml=listOf("library","saved_playlist_index").mapNotNull {name->File(context.dataDir,"shared_prefs/$name.xml").takeIf{it.exists()}?.let{"original/$name.xml" to it.readBytes()}}
         return decoded+index+files+xml
     }
@@ -96,7 +103,7 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
             val marker=meta(db,"migration")
             if(marker!=null&&marker!="1")throw UserError("Unsupported migration marker; local data retained for recovery.")
             val completed=marker!=null
-            if(!completed && db.rawQuery("SELECT 1 FROM records LIMIT 1",null).use{it.moveToFirst()})throw UserError("Incomplete local restore needs recovery; existing records retained.")
+            if(!completed && durableTables.any{table->db.rawQuery("SELECT 1 FROM $table LIMIT 1",null).use{it.moveToFirst()}})throw UserError("Incomplete local restore needs recovery; all retained durable state is preserved.")
             if(completed && meta(db,"installation")!=AndroidServerStorage(context).installationId())throw UserError("Installation identity mismatch; retain the database and review the restored copy.")
             if(!completed) {
                 putMeta(db,"installation",AndroidServerStorage(context).installationId())
@@ -125,7 +132,16 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
                                 val items=(ExactJson.parse(bytes) as? JsonValue.Arr)?.items?:throw UserError("Expected array")
                                 val entries=items.mapIndexedNotNull {i,v->
                                     val payload=ExactJson.encode(v)
-                                    try {Row.storageSaved(payload);LocalEntry(uuid(),payload)}catch(_:Exception){recover(db,source,digest,"Unsupported record at index $i; raw source retained.");null}
+                                    try {
+                                        Row.storageSaved(payload)
+                                        if(payload.toByteArray(Charsets.UTF_8).size>VALUE_LIMIT) {
+                                            recover(db,source,digest,"Oversized library occurrence at index $i; this value retained for recovery, supported siblings imported in order.")
+                                            null
+                                        }else LocalEntry(uuid(),payload)
+                                    }catch(e:Exception){
+                                        if(e !is UserError && e !is ProtocolFailure && e !is IllegalArgumentException && e !is ClassCastException && e !is NoSuchElementException)throw e
+                                        recover(db,source,digest,"Unsupported record at index $i; raw source retained.");null
+                                    }
                                 }
                                 write(db,UNOWNED,"library",key,"{}",entries)
                             } else if(key=="listening_history") {
@@ -164,7 +180,9 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
                 }catch(e:MigrationInterruption){throw e}
                 catch(e:Exception){
                     if(e !is UserError && e !is ProtocolFailure && e !is IllegalArgumentException && e !is ClassCastException && e !is NoSuchElementException)throw e
-                    recover(db,source,digest,"Corrupt or unsupported source; exact bytes retained, no automatic import.")
+                    val reason=if(source.startsWith("playlist/"))"Blocked playlist ${source.removePrefix("playlist/")}: corrupt or unsupported occurrence/value; entire snapshot retained, no shortened playlist imported."
+                        else "Corrupt or unsupported source; exact bytes retained, no automatic import."
+                    recover(db,source,digest,reason)
                 }
             }
             if(!completed){checkpoint("before-marker");putMeta(db,"migration","1")}
@@ -191,7 +209,7 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
     fun entries(scope:String,collection:String,id:String):List<LocalEntry> = synchronized(lock){entries(helper.readableDatabase,scope,collection,id)}
     private fun write(db:SQLiteDatabase,scope:String,collection:String,id:String,payload:String,items:List<LocalEntry>?=null,deleted:Boolean=false):LocalRecord {
         // Per-value safety for Android's CursorWindow, not a collection/playlist count cap.
-        if(payload.toByteArray(Charsets.UTF_8).size>512*1024 || items?.any{it.payload.toByteArray(Charsets.UTF_8).size>512*1024}==true)throw UserError("Unsupported oversized metadata value; original migration source retained for review.")
+        if(payload.toByteArray(Charsets.UTF_8).size>VALUE_LIMIT || items?.any{it.payload.toByteArray(Charsets.UTF_8).size>VALUE_LIMIT}==true)throw UserError("Unsupported oversized metadata value; original migration source retained for review.")
         if(scope!=UNOWNED && !db.rawQuery("SELECT 1 FROM partitions WHERE id=?",arrayOf(scope)).use{it.moveToFirst()})throw UserError("Unknown local account partition.")
         val revision=Math.addExact(find(db,scope,collection,id)?.revision?:0,1)
         db.execSQL("INSERT OR REPLACE INTO records VALUES(?,?,?,?,?,?)",arrayOf<Any>(scope,collection,id,revision,payload,if(deleted)1 else 0))
@@ -246,19 +264,52 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
         write(db,partition,collection,id,old.payload,entries(db,UNOWNED,collection,id))
     }
     fun outbox(scope:String):List<PendingEdit> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT id,scope,collection,document,revision,payload,deleted FROM outbox WHERE scope=? ORDER BY sequence",arrayOf(scope)).use {c->buildList{while(c.moveToNext())add(PendingEdit(c.getString(0),LocalRecord(c.getString(1),c.getString(2),c.getString(3),c.getLong(4),c.getString(5),c.getInt(6)!=0)))}}}
-    fun outboxEntries(operation:String):List<LocalEntry> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT id,payload FROM outbox_entries WHERE operation=? ORDER BY position",arrayOf(operation)).use{c->buildList{while(c.moveToNext())add(LocalEntry(c.getString(0),c.getString(1)))}}}
+    fun outboxEntries(scope:String,operation:String):List<LocalEntry> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT e.id,e.payload FROM outbox_entries e JOIN outbox o ON o.id=e.operation WHERE o.scope=? AND o.id=? ORDER BY e.position",arrayOf(scope,operation)).use{c->buildList{while(c.moveToNext())add(LocalEntry(c.getString(0),c.getString(1)))}}}
     fun recovery():List<RecoveryItem> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT source,digest,reason FROM recovery ORDER BY source",null).use{c->buildList{while(c.moveToNext())add(RecoveryItem(c.getString(0),c.getString(1),c.getString(2)))}}}
-    fun sourceBytes(source:String,digest:String):ByteArray=synchronized(lock){val out=java.io.ByteArrayOutputStream();helper.readableDatabase.rawQuery("SELECT bytes FROM source_chunks WHERE source=? AND digest=? ORDER BY position",arrayOf(source,digest)).use{c->while(c.moveToNext())out.write(c.getBlob(0))};out.toByteArray()}
+    private fun sourceBytes(db:SQLiteDatabase,source:String,digest:String):ByteArray {val out=java.io.ByteArrayOutputStream();db.rawQuery("SELECT bytes FROM source_chunks WHERE source=? AND digest=? ORDER BY position",arrayOf(source,digest)).use{c->while(c.moveToNext())out.write(c.getBlob(0))};return out.toByteArray()}
+    fun sourceBytes(source:String,digest:String):ByteArray=synchronized(lock){sourceBytes(helper.readableDatabase,source,digest)}
     private fun pendingJson(e:QualifiedListen)=jsonEncode(mapOf("id" to jsonText(e.id),"track" to ExactJson.parse(e.row.storageJson()),"at" to JsonValue.Num(e.at.toString()),"heard" to JsonValue.Num(e.heardMs.toString()),"duration" to (e.durationMs?.let{JsonValue.Num(it.toString())}?:JsonValue.Null),"context" to jsonText(e.context)))
     private fun parsePending(raw:String):QualifiedListen {val o=jsonObject(raw);return QualifiedListen(o.text("id"),Row.storageSaved(ExactJson.encode(o.getValue("track"))),o.number("at"),o.number("heard"),if(o["duration"]===JsonValue.Null)null else o.number("duration"),o.text("context"))}
     private fun cursorKey(scope:String,context:String)="listen-cursor/$scope/$context"
     private fun cursorJson(c:ListeningCheckpoint)=jsonEncode(mapOf("id" to jsonText(c.id),"track" to ExactJson.parse(c.row.storageJson()),"heard" to JsonValue.Num(c.heardMs.toString()),"duration" to (c.durationMs?.let{JsonValue.Num(it.toString())}?:JsonValue.Null)))
+    private data class HistoryReservation(val payload:String,val terminal:Boolean)
+    private fun measuredPayload(db:SQLiteDatabase,e:QualifiedListen)=historyPayload(e.id,e.row,e.at,e.heardMs,e.durationMs,"measured",meta(db,"installation")!!,"measured")
+    /** Existing v1 surfaces are the durable reservation. Resolve all of them inside the write transaction.
+     * An inconsistent restored/pre-correction combination freezes; it is never automatically repaired.
+     */
+    private fun historyReservation(db:SQLiteDatabase,scope:String,id:String):HistoryReservation? {
+        val candidates=mutableListOf<HistoryReservation>()
+        find(db,scope,"history",id)?.let{candidates+=HistoryReservation(it.payload,true)}
+        meta(db,"listen-pending/$scope/$id")?.let{raw->
+            val event=parsePending(raw)
+            if(event.id!=id)throw UserError("Frozen listening identity needs recovery.")
+            candidates+=HistoryReservation(measuredPayload(db,event),false)
+        }
+        val source="unqualified-event/$scope/$id"
+        db.rawQuery("SELECT digest FROM sources WHERE source=?",arrayOf(source)).use{c->while(c.moveToNext())candidates+=HistoryReservation(sourceBytes(db,source,c.getString(0)).toString(Charsets.UTF_8),true)}
+        if(candidates.map{it.payload}.distinct().size>1)throw UserError("Conflicting retained listening identity; evidence preserved for review.")
+        return candidates.firstOrNull()?.let{HistoryReservation(it.payload,candidates.any{v->v.terminal})}
+    }
+    private fun checkReservation(reservation:HistoryReservation?,payload:String) {
+        if(reservation!=null&&reservation.payload!=payload)throw UserError("Immutable listening event conflict; original evidence retained.")
+    }
     fun saveListening(scope:String,c:ListeningCheckpoint)=transaction {db->
         requireUuid(c.id)
-        for(event in c.pending) {
+        // Preflight every event before changing cursor/journal state.
+        val proposed=mutableMapOf<String,String>()
+        val checked=c.pending.map{event->
+            requireUuid(event.id)
+            val payload=measuredPayload(db,event)
+            val previous=proposed.putIfAbsent(event.id,payload)
+            if(previous!=null&&previous!=payload)throw UserError("Conflicting pending listening identities; original evidence retained.")
+            val reserved=historyReservation(db,scope,event.id)
+            checkReservation(reserved,payload)
+            event to reserved
+        }
+        for((event,reserved) in checked) {
             val key="listen-pending/$scope/${event.id}";val payload=pendingJson(event)
-            val existing=meta(db,key);if(existing!=null&&existing!=payload)throw UserError("Pending listening event conflict")
-            putMeta(db,key,payload)
+            if(reserved?.terminal==true)db.execSQL("DELETE FROM meta WHERE key=?",arrayOf(key))
+            else if(meta(db,key)==null)putMeta(db,key,payload) // Keep the original frozen context as well as payload.
         }
         putMeta(db,cursorKey(scope,c.context),cursorJson(c))
     }
@@ -270,10 +321,11 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
     }
     fun recordHistory(scope:String,id:String,row:Row,at:Long,heard:Long,duration:Long?,provenance:String="measured",queueContext:String="")=transaction {db->
         requireUuid(id)
-        if(queueContext.isNotEmpty()&&meta(db,cursorKey(scope,queueContext))==null)putMeta(db,cursorKey(scope,queueContext),cursorJson(ListeningCheckpoint(id,row,heard,duration,queueContext)))
         val payload=historyPayload(id,row,at,heard,duration,provenance,meta(db,"installation")!!,"measured")
-        val existing=find(db,scope,"history",id)
-        if(existing!=null){if(existing.payload!=payload)throw UserError("Immutable listening event conflict");db.execSQL("DELETE FROM meta WHERE key=?",arrayOf("listen-pending/$scope/$id"));return@transaction}
+        val reserved=historyReservation(db,scope,id)
+        checkReservation(reserved,payload)
+        if(reserved?.terminal==true){db.execSQL("DELETE FROM meta WHERE key=?",arrayOf("listen-pending/$scope/$id"));return@transaction}
+        if(queueContext.isNotEmpty()&&meta(db,cursorKey(scope,queueContext))==null)putMeta(db,cursorKey(scope,queueContext),cursorJson(ListeningCheckpoint(id,row,heard,duration,queueContext)))
         if(at<=0||provenance!="measured"||!HistoryQualification.valid(heard,duration,provenance)) {
             val source="unqualified-event/$scope/$id";val (digest,_)=archive(db,source,payload.toByteArray(Charsets.UTF_8))
             recover(db,source,digest,"Uncertain listening event retained; not scored or added to account outbox.")
