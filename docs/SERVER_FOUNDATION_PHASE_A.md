@@ -41,7 +41,9 @@ separately. There are no resource synchronization endpoints or background worker
   IDNA forms are conservatively rejected.
 * `HttpsServerTransport`: a fresh cookie-free client, default platform TLS trust
   and hostname verification, no provider interceptors/authenticators, redirects,
-  connection retry or password replay. Responses are bounded to 4 MiB for Phase A
+  connection retry or password replay. Mutation bodies (including empty ones)
+  are one-shot. A per-call network exchange guard prevents HTTP follow-ups from
+  sending another request, including bodyless protected operations. Responses are bounded to 4 MiB for Phase A
   authentication/discovery. This is intentionally separate from the 20 MiB future
   resource synchronization response budget.
 * `ExactJson`: strict UTF-8, duplicate-member rejection and raw lexical numeric
@@ -82,8 +84,18 @@ including after process death; there is no unattended restoration or sync.
 `Retry-After` accepts ASCII delta seconds only, floors at 300 seconds and uses
 saturating arithmetic with bounded positive jitter. Cooldowns are per canonical
 origin, persisted without credentials. Within a process, deadlines use monotonic
-time; after restart the full saved delay is conservatively reapplied. No timer
+time and are bound to durable vault revision, operation identity and seconds.
+Any changed durable version conservatively restarts the full delay (even if its
+duration is identical); clearing an expired version still requires its exact CAS.
+Unrelated vault writes may conservatively restart a delay rather than shorten it.
+After restart the full saved delay is conservatively reapplied. No timer
 automatically resubmits a password.
+
+A current-session 401 freezes authentication, clears the active identity and
+advances the epoch under the state lock before waiting for storage disable.
+New authenticated operations cannot start during a paused disable, and results
+from already in-flight operations are rejected as stale. Failed durable disable
+still enters storage-blocked recovery; a stale 401 cannot invalidate a newer login.
 
 ## Verification and limitations
 
@@ -105,29 +117,47 @@ cookies/bearers or duplicate credentials. The copied standalone authoring schema
 is reference material; Android validates wire DTOs directly, not via a JSON
 Schema interpreter.
 
-Three instrumented platform tests compile for actual Keystore, atomic files,
-key deletion/disable recovery, installation identity and storage namespace
-isolation. Running them is currently blocked: the fresh disposable API 35 AVD
-requires 7,372.8 MiB for userdata and this environment has approximately 2,057.7
-MiB free, even with a smaller requested partition. No existing AVD, app data or
-installed device was used to bypass this limit. Physical-device Keystore,
-power-loss/fsync and actual process-kill tests remain unverified. JVM restart
-tests reconstruct managers/vaults; they are not claims of physical power-loss
-testing. This platform validation gap must remain visible during independent
-review; it must not be resolved by weakening durability semantics.
+Three instrumented platform tests passed on a newly created disposable Android
+15/API 35 x86_64 AVD. They exercise actual Android Keystore encryption and
+nonexportable keys, private atomic file operations and directory fsync, key
+deletion/disable recovery, installation identity and storage namespace isolation.
+The earlier disk blocker was the `/tmp` tmpfs, not the workspace filesystem; the
+new AVD uses ignored workspace build storage with ample space. It contained no
+GrooveDL packages before installing only `org.groovedl.server.test`. No personal
+AVD/app data, provider account or installed phone was accessed. Durability code
+was unchanged. Physical-device hardware-backed Keystore, physical power loss and
+actual process-kill tests remain unverified. JVM restart tests reconstruct
+managers/vaults; they are not claims of physical power-loss testing.
 
 The module and existing app unit tests, module lint, test APK assembly and app
 debug assembly are the local verification commands. CI now includes module
 unit/lint/test-APK builds; it does not claim emulator execution. Existing app
 playback tests verify regression coverage, not a new real-provider smoke test.
 
-Local results (2026-12-16): 36 foundation JUnit tests and 88 existing app JUnit
+Local correction results (2026-12-17): 40 foundation JUnit tests and 88 existing app JUnit
 tests passed with zero failures/errors/skips. The 96 shared raw-token cases run
 inside one foundation test; they are not counted as 96 JUnit methods. Five Python
 tooling tests also passed. Module lint has zero errors and one advisory about a
 newer OkHttp version; the existing 4.12.0 dependency was retained. App debug APK
-and module Android test APK assembly succeeded. Three instrumentation tests were
-compiled but not executed for the disk-space reason above.
+and module Android test APK assembly succeeded. All three instrumentation tests
+passed (`OK (3 tests)`). CI builds the instrumentation APK but does not execute
+the emulator suite; its execution evidence here is local.
+
+The follow-up regression uses a real ephemeral TLS server returning 503 with
+`Retry-After: 0`, then 200 if retried. A stock OkHttp 4.12 repeatable POST sends
+twice despite `retryOnConnectionFailure(false)`, confirming the review finding.
+SDK login and registration each transmit exactly one complete password-bearing
+request; logout, device revoke, revoke-others, inactive cleanup and `/me` also
+send exactly one request. The guard may reject a follow-up after establishing a
+TLS connection, but before any additional HTTP headers/body are sent. Tests use
+an ephemeral trusted test certificate with normal hostname verification; no
+application-interceptor response stubs are used for this regression.
+
+Additional regressions cover two managers observing a replaced cooldown with
+both identical and longer durations, a CAS race during cooldown clear, and a
+paused 401 storage disable while a new authenticated operation is refused and
+an older in-flight completion is discarded. Existing stale-401/new-login and
+logout/storage failure tests remain in the suite.
 
 Reproduction from repository root, with a configured JDK/Android SDK:
 
@@ -135,6 +165,14 @@ Reproduction from repository root, with a configured JDK/Android SDK:
 ./gradlew :server-client:testDebugUnitTest :server-client:lintDebug :server-client:assembleDebugAndroidTest
 ./gradlew :app:testDebugUnitTest :app:assembleDebug
 python3 -m unittest discover -s tools/tests -v
+```
+
+For platform tests, explicitly select a newly provisioned disposable emulator
+(the run used `emulator-5580`), install only the module test APK and run:
+
+```sh
+adb -s emulator-5580 install server-client/build/outputs/apk/androidTest/debug/server-client-debug-androidTest.apk
+adb -s emulator-5580 shell am instrument -w -e class org.groovedl.server.AndroidStorageTest org.groovedl.server.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 ## Review gate

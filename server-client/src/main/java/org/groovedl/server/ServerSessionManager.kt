@@ -26,7 +26,8 @@ class ServerSessionManager(
     private var phase = AuthPhase.FROZEN
     private var active: ServerCredential? = null
     private var diskRevision = 0L
-    private val deadlines = mutableMapOf<ServerOrigin, Long>()
+    private data class CachedCooldown(val revision: Long, val operation: String?, val seconds: Long, val deadline: Long)
+    private val deadlines = mutableMapOf<ServerOrigin, CachedCooldown>()
     private var pendingCooldown: Pair<ServerOrigin, Long>? = null
     private val ownedOperations = mutableMapOf<String, Long>()
     private fun operation(n: Long): String = java.util.UUID.randomUUID().toString().also { synchronized(stateLock) { ownedOperations[it] = n } }
@@ -66,7 +67,11 @@ class ServerSessionManager(
                 val seconds = header.cooldowns[origin]
                 if (seconds != null) {
                     val now = clock.millis().also { require(it >= 0) }
-                    val deadline = deadlines.getOrPut(origin) { RetryAfter.deadline(now, seconds) }
+                    val cached = deadlines[origin]
+                    val deadline = if (cached?.revision == header.revision && cached.operation == header.lastOperation && cached.seconds == seconds)
+                        cached.deadline else RetryAfter.deadline(now, seconds).also {
+                            deadlines[origin] = CachedCooldown(header.revision, header.lastOperation, seconds, it)
+                        }
                     if (now < deadline) throw CooldownRequired(deadline - now)
                     if (!vault.cooldown(header.revision, origin, 0, operation(n))) throw StaleSession()
                     header = vault.header(); checkEpoch(n)
@@ -138,16 +143,21 @@ class ServerSessionManager(
     private fun handle(t: Ticket, e: Exception) {
         if (!current(t.epoch)) return
         if (e is ServerFailure && e.status == 401) {
-            disable(t.epoch, t.revision)
+            val invalidated = synchronized(stateLock) {
+                if (epoch != t.epoch) return
+                epoch++; active = null; phase = AuthPhase.FROZEN; epoch
+            }
+            disable(invalidated, t.revision)
         } else if (e is ServerFailure && e.status == 429) {
             try {
                 synchronized(storageLock) {
                     val before = revision(t)
                     val seconds = RetryAfter.add(e.retrySeconds ?: 300, jitter().also { require(it in 1..10) })
-                    if (!vault.cooldown(before, t.origin, seconds, operation(t.epoch))) throw StaleSession()
+                    val op = operation(t.epoch)
+                    if (!vault.cooldown(before, t.origin, seconds, op)) throw StaleSession()
                     synchronized(stateLock) {
                         checkEpoch(t.epoch); diskRevision = before + 1
-                        deadlines[t.origin] = RetryAfter.deadline(clock.millis(), seconds)
+                        deadlines[t.origin] = CachedCooldown(before + 1, op, seconds, RetryAfter.deadline(clock.millis(), seconds))
                     }
                 }
             } catch (storage: Exception) {

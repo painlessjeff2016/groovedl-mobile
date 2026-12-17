@@ -7,6 +7,61 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 class SessionTest {
+    @Test fun newerDurableCooldownCannotBeClearedByAnOlderCachedDeadline() {
+        for (laterSeconds in listOf("300", "600")) {
+            val r=Rig();val a=r.manager();val b=r.manager()
+            r.server.hook={req->if(req.path=="/api/v1/login")failure(429,"300")else null}
+            rejected<ServerFailure>{login(a)}
+            rejected<CooldownRequired>{login(b)} // Both managers observe the first durable version.
+            r.now=301000
+            r.server.hook={req->if(req.path=="/api/v1/login")failure(429,laterSeconds)else null}
+            rejected<ServerFailure>{login(b)}
+            val revision=r.vault.header().revision;val calls=r.server.calls.size
+            assertEquals((laterSeconds.toLong()+1)*1000,rejected<CooldownRequired>{login(a)}.remainingMillis)
+            assertEquals(revision,r.vault.header().revision);assertEquals(calls,r.server.calls.size)
+        }
+    }
+    @Test fun cooldownClearCasCannotOverwriteConcurrentExtension() {
+        val r=Rig();val initial=r.manager()
+        r.server.hook={req->if(req.path=="/api/v1/login")failure(429)else null}
+        rejected<ServerFailure>{login(initial)}
+        val racing=object:CredentialVault by r.vault {
+            override fun cooldown(expectedRevision:Long,origin:ServerOrigin,seconds:Long,operation:String):Boolean {
+                if(seconds==0L)assertTrue(r.vault.cooldown(expectedRevision,origin,600))
+                return r.vault.cooldown(expectedRevision,origin,seconds,operation)
+            }
+        }
+        val a=ServerSessionManager(racing,r.server,MonotonicClock{r.now}){1}
+        rejected<CooldownRequired>{login(a)};r.now=301000
+        val calls=r.server.calls.size
+        rejected<StaleSession>{login(a)}
+        assertEquals(600L,r.vault.header().cooldowns[origin]);assertEquals(calls,r.server.calls.size)
+        assertEquals(600000L,rejected<CooldownRequired>{login(a)}.remainingMillis)
+    }
+    @Test fun current401FreezesBeforePausedDisableAndRejectsConcurrentOperations() {
+        val r=Rig();val m=r.manager();login(m);val previous=m.state.epoch
+        val entered=CountDownLatch(1);val release=CountDownLatch(1)
+        val oldEntered=CountDownLatch(1);val oldRelease=CountDownLatch(1)
+        r.server.hook={req->when(req.path){
+            "/api/v1/devices"->{oldEntered.countDown();check(oldRelease.await(10,TimeUnit.SECONDS));null}
+            "/api/v1/me"->failure(401)
+            else->null
+        }}
+        r.blob.hook={entered.countDown();check(release.await(10,TimeUnit.SECONDS))}
+        val pool=Executors.newFixedThreadPool(2)
+        try {
+            val old=pool.submit<Throwable?>{try{m.devices();null}catch(e:Throwable){e}}
+            assertTrue(oldEntered.await(10,TimeUnit.SECONDS))
+            val unauthorized=pool.submit<Throwable?>{try{m.verifySession();null}catch(e:Throwable){e}}
+            assertTrue(entered.await(10,TimeUnit.SECONDS))
+            assertEquals(AuthPhase.FROZEN,m.state.phase);assertNull(m.state.identity);assertTrue(m.state.epoch>previous)
+            val calls=r.server.calls.size
+            rejected<ExplicitActivationRequired>{m.devices()};assertEquals(calls,r.server.calls.size)
+            oldRelease.countDown();assertTrue(old.get(10,TimeUnit.SECONDS) is StaleSession)
+            release.countDown();assertTrue(unauthorized.get(10,TimeUnit.SECONDS) is ServerFailure)
+            assertEquals(AuthPhase.SIGNED_OUT,m.state.phase);assertNull(r.vault.credential())
+        }finally {release.countDown();oldRelease.countDown();pool.shutdownNow()}
+    }
     private class Rig {
         val blob=MemoryBlob();val cipher=TestCipher();val vault=AtomicCredentialVault(blob,cipher)
         val server=SyntheticServer();var now=0L

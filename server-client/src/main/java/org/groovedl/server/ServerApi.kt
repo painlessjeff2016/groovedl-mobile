@@ -5,7 +5,6 @@ import okhttp3.CookieJar
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -39,7 +38,15 @@ class ServerResponse(val status: Int, val headers: Map<String, List<String>>, va
 fun interface ServerTransport { fun execute(request: ServerRequest): ServerResponse }
 
 /** Fresh dedicated client: no provider interceptors, cookie jar, redirects, authenticators or retries. */
-class HttpsServerTransport private constructor(private val client: OkHttpClient) : ServerTransport {
+class HttpsServerTransport private constructor(client: OkHttpClient) : ServerTransport {
+    private class ExchangeGuard { val sent = java.util.concurrent.atomic.AtomicBoolean(false) }
+    private val client = client.newBuilder().addNetworkInterceptor { chain ->
+        val guard = chain.request().tag(ExchangeGuard::class.java) ?: throw ProtocolFailure()
+        // retryOnConnectionFailure(false) does not disable every HTTP follow-up (notably 503/0).
+        // Stop a second exchange before CallServerInterceptor can send headers or a password.
+        if (guard.sent.getAndSet(true)) throw ProtocolFailure()
+        chain.proceed(chain.request())
+    }.build()
     constructor() : this(OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).cookieJar(CookieJar.NO_COOKIES)
         .authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
@@ -53,10 +60,16 @@ class HttpsServerTransport private constructor(private val client: OkHttpClient)
     }
     override fun execute(request: ServerRequest): ServerResponse {
         require(request.path.startsWith("/api/v1/") && !request.path.contains('?') && !request.path.contains('#'))
-        val builder = Request.Builder().url(request.origin.value + request.path)
+        val builder = Request.Builder().url(request.origin.value + request.path).tag(ExchangeGuard::class.java, ExchangeGuard())
         request.headers.forEach { (k, v) -> builder.header(k, v) }
-        val body = request.body?.toRequestBody("application/json".toMediaType())
-        builder.method(request.method, body ?: if (request.method == "POST") ByteArray(0).toRequestBody(null) else null)
+        val bytes = request.body ?: if (request.method in setOf("POST", "DELETE", "PUT", "PATCH")) ByteArray(0) else null
+        val body = bytes?.let { payload -> object : okhttp3.RequestBody() {
+            override fun contentType() = if (request.body != null) "application/json".toMediaType() else null
+            override fun contentLength() = payload.size.toLong()
+            override fun isOneShot() = true
+            override fun writeTo(sink: okio.BufferedSink) { sink.write(payload) }
+        } }
+        builder.method(request.method, body)
         try {
             client.newCall(builder.build()).execute().use { response ->
                 // No credential redirect, including same-origin redirects.
