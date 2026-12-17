@@ -22,6 +22,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
       - run: ./gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --stacktrace
+      - run: ./gradlew :server-client:testDebugUnitTest :server-client:lintDebug :server-client:assembleDebugAndroidTest --stacktrace
       - run: python3 -m unittest discover -s tools/tests -v
       - uses: actions/upload-artifact@v4
         with:
@@ -32,4 +33,6 @@ jobs:
         if: always()
         with:
           name: validation
-          path: app/build/reports/
+          path: |
+            app/build/reports/
+            server-client/build/reports/

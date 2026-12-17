@@ -5,3 +5,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "GrooveDL Mobile"
 include(":app")
+include(":server-client")
