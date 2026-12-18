@@ -25,7 +25,8 @@ class BearerToken internal constructor(internal val value: String) {
     }
 }
 class ServerRequest(val origin: ServerOrigin, val method: String, val path: String,
-                    internal val headers: Map<String, String>, internal val body: ByteArray?) {
+                    internal val headers: Map<String, String>, internal val body: ByteArray?,
+                    internal val responseLimit: Int = 4 * 1024 * 1024) {
     override fun toString() = "[server request]"
 }
 class ServerResponse(val status: Int, val headers: Map<String, List<String>>, val body: ByteArray) {
@@ -59,7 +60,9 @@ class HttpsServerTransport private constructor(client: OkHttpClient) : ServerTra
         }
     }
     override fun execute(request: ServerRequest): ServerResponse {
-        require(request.path.startsWith("/api/v1/") && !request.path.contains('?') && !request.path.contains('#'))
+        require(request.path.startsWith("/api/v1/") && !request.path.contains('#'))
+        require(request.responseLimit in 1..20971520)
+        require(!request.path.contains('?') || Regex("/api/v1/(favourites|profiles|library|songs)(/changes)?\\?after=(0|[1-9][0-9]*)").matches(request.path))
         val builder = Request.Builder().url(request.origin.value + request.path).tag(ExchangeGuard::class.java, ExchangeGuard())
         request.headers.forEach { (k, v) -> builder.header(k, v) }
         val bytes = request.body ?: if (request.method in setOf("POST", "DELETE", "PUT", "PATCH")) ByteArray(0) else null
@@ -79,7 +82,7 @@ class HttpsServerTransport private constructor(client: OkHttpClient) : ServerTra
                     val buffer = ByteArray(8192)
                     while (true) {
                         val count = input.read(buffer); if (count < 0) break
-                        if (output.size() + count > 4 * 1024 * 1024) throw ProtocolFailure()
+                        if (output.size() + count > request.responseLimit) throw ProtocolFailure()
                         output.write(buffer, 0, count)
                     }
                 }
@@ -103,7 +106,7 @@ internal fun uuid4(s: String): String {
     return s
 }
 internal fun opaque(s: String) = s.takeIf { it.isNotEmpty() } ?: throw ProtocolFailure()
-data class ResourceBudget(val mutations: Long, val page: Long, val metadataBytes: Long, val requestBytes: Long, val kinds: List<String>)
+data class ResourceBudget(val mutations: Long, val page: Long, val metadataBytes: Long, val requestBytes: Long, val kinds: List<String>, val playlistOccurrences: Long? = null, val identity: String? = null)
 data class Capabilities(val version: String, val serverVersion: String, val mobileReady: Boolean,
                         val resources: Map<String, ResourceBudget>, val responseLimit: Long,
                         val features: Map<String, Boolean>, val blockedIssues: List<Long>) {
@@ -114,7 +117,7 @@ data class Capabilities(val version: String, val serverVersion: String, val mobi
             val resources = o.required("resources").objectFields().mapValues { (_, v) ->
                 val r = v.objectFields()
                 ResourceBudget(r.long("mutations"), r.long("page"), r.long("metadata_bytes"), r.long("request_bytes"),
-                    (r.required("kinds") as? JsonValue.Arr)?.items?.map { it.string() } ?: throw ProtocolFailure())
+                    (r.required("kinds") as? JsonValue.Arr)?.items?.map { it.string() } ?: throw ProtocolFailure(), r["playlist_occurrences"]?.let { ExactJson.int64(it) }, r["identity"]?.string())
                     .also { if (listOf(it.mutations, it.page, it.metadataBytes, it.requestBytes).any { n -> n <= 0 }) throw ProtocolFailure() }
             }
             if (!resources.keys.containsAll(listOf("favourites", "profiles", "library", "songs"))) throw UnsupportedContract()

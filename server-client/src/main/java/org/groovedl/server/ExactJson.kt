@@ -18,15 +18,17 @@ sealed class JsonValue {
 }
 
 object ExactJson {
-    fun parse(bytes: ByteArray): JsonValue {
+    fun parse(bytes: ByteArray, maxNodes:Int = Int.MAX_VALUE, maxNumberLength:Int = Int.MAX_VALUE): JsonValue {
         val text = try {
             Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
         } catch (_: Exception) { throw ProtocolFailure() }
-        return parse(text)
+        return parse(text,maxNodes,maxNumberLength)
     }
-    fun parse(text: String): JsonValue {
+    fun parse(text: String, maxNodes:Int = Int.MAX_VALUE, maxNumberLength:Int = Int.MAX_VALUE): JsonValue {
+        require(maxNodes>0 && maxNumberLength>0)
         var at = 0
+        var nodes = 0
         fun fail(): Nothing = throw ProtocolFailure()
         fun white() { while (at < text.length && text[at] in " \t\r\n") at++ }
         fun string(): String {
@@ -67,7 +69,7 @@ object ExactJson {
             fail()
         }
         fun value(depth: Int): JsonValue {
-            if (depth > 128) fail()
+            if (depth > 128 || ++nodes > maxNodes) fail()
             white()
             if (at >= text.length) fail()
             return when (text[at]) {
@@ -124,7 +126,7 @@ object ExactJson {
                         while(at<text.length&&text[at] in '0'..'9')at++
                         if(at==digits)fail()
                     }
-                    JsonValue.Num(text.substring(start,at))
+                    text.substring(start,at).also { if(it.length>maxNumberLength)fail() }.let { JsonValue.Num(it) }
                 }
             }
         }

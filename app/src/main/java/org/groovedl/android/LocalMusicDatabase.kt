@@ -253,6 +253,11 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
         db.rawQuery("SELECT id FROM partitions WHERE origin=? AND deployment=? AND account=? AND generation=?",args).use{if(it.moveToFirst())return@transaction it.getString(0)}
         uuid().also{db.execSQL("INSERT INTO partitions VALUES(?,?,?,?,?)",arrayOf(it,*args))}
     }
+    fun partitionKey(scope:String):PartitionKey? = synchronized(lock){
+        helper.readableDatabase.rawQuery("SELECT origin,deployment,account,generation FROM partitions WHERE id=?",arrayOf(scope)).use{c->
+            if(!c.moveToFirst())null else PartitionKey(ServerOrigin.parse(c.getString(0)),c.getString(1),c.getString(2),c.getString(3))
+        }
+    }
     fun adopt(collection:String,id:String,partition:String,confirmed:Boolean,expectedRevision:Long):LocalRecord=transaction {db->
         if(!confirmed||partition==UNOWNED)throw UserError("Explicit ownership review is required.")
         val old=find(db,UNOWNED,collection,id)?.takeUnless{it.deleted}?:throw UserError("Unowned record not found")

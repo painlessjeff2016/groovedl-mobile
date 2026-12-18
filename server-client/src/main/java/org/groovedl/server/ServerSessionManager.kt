@@ -246,6 +246,43 @@ class ServerSessionManager(
             return result
         } catch (e: Exception) { handle(t, e); throw e }
     }
+    /** Production resource networking remains unconditionally closed in this milestone. */
+    fun resourceAccess(): ResourceAccess = throw LiveSynchronizationDisabled()
+    /** Module-internal seam for synthetic contract tests; no app/release caller or scheduler. */
+    internal fun isolatedResourceAccess(): ResourceAccess {
+        val captured = synchronized(stateLock) {
+            if(phase!=AuthPhase.AUTHENTICATED)throw ExplicitActivationRequired()
+            val c=active?:throw ExplicitActivationRequired()
+            Ticket(epoch,c.identity.partition.origin,c.identity.partition.deployment,diskRevision) to c
+        }
+        val (t,c)=captured
+        return object:ResourceAccess {
+            override val partition=c.identity.partition
+            override fun check() { check(t);synchronized(stateLock){if(phase!=AuthPhase.AUTHENTICATED||active!==c)throw StaleSession()} }
+            override fun commit(block:()->Unit) {
+                check()
+                synchronized(stateLock){checkEpoch(t.epoch);if(active!==c)throw StaleSession();block()}
+            }
+            override fun freeze() { synchronized(stateLock){if(epoch==t.epoch){epoch++;active=null;phase=AuthPhase.FROZEN}} }
+            override fun rateLimited(seconds:Long) {
+                check();val failure=ServerFailure(429,"rate_limited",seconds)
+                handle(t,failure);throw failure
+            }
+            override fun exchange(resource:Resource,path:String,method:String,body:ByteArray?):ServerResponse {
+                check()
+                try {
+                    val headers=mapOf("Accept" to "application/json","Authorization" to "Bearer "+c.token.value,
+                        "X-GrooveDL-Deployment" to partition.deployment,"X-GrooveDL-Generation" to partition.generation)+
+                        (if(body!=null)mapOf("Content-Type" to "application/json")else emptyMap())
+                    val result=transport.execute(ServerRequest(partition.origin,method,path,headers,body,20971520))
+                    check()
+                    // Freeze first, even when the error body is malformed or storage disable pauses.
+                    if(result.status==401){handle(t,ServerFailure(401,"unauthorized"));throw ServerFailure(401,"unauthorized")}
+                    return result
+                }catch(e:Exception){if(e is ServerFailure&&e.status==401)throw e;checkEpoch(t.epoch);throw e}
+            }
+        }
+    }
     fun verifySession(): Me = authenticated { a, token ->
         a.me(token).also {
             val expected = state.identity ?: throw StaleSession()

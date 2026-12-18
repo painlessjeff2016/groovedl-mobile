@@ -1,0 +1,8 @@
+{
+  "server_commit": "24ba7894049c2684775121bd0989be40372f3b49",
+  "command": "GROOVEDL_CONTRACT_CAPTURE=<temporary JSONL> cargo test --offline -- --test-threads=1",
+  "rust_tests_passed": 45,
+  "filtered_resource_response_count": 159,
+  "sha256": "f9b0d3ef9bc016b91b035cfab703ef7111bcc5b9a728ccd74a21dce7549cda9c",
+  "limitations": "Unmodified pinned Rust in-process synthetic HTTP handler captures, not Android end-to-end server acceptance. Older helpers do not capture identity headers; codec tests supply synthetic identity only for those rows. Guarded captures retain actual identity and no-store headers. Captures do not include original mutation bodies, so response key/order matching is independently fault-injected."
+}

@@ -1,10 +1,15 @@
-# GrooveDL Server foundation — Phase A
+# GrooveDL Server client — isolated 0.9.0 development
 
 Phase A introduced this module without an application dependency. Phase B uses
 its local-only exact JSON and independent installation identity primitives; see
 [the Phase B storage report](../docs/LOCAL_PERSISTENCE_PHASE_B.md). It has no server
-Application hook, WorkManager job, authentication UI, playback adapter or resource synchronization.
+Application hook, WorkManager job, authentication UI, playback adapter or live resource synchronization.
 `ServerSessionManager.liveSynchronizationAllowed` is unconditionally false.
+
+Phase C adds isolated typed resource adapters, durable chunked storage, wire intent,
+conflict evidence and explicit generation staging. The production resource access
+factory remains closed; tests inject synthetic access. See [the Phase C architecture
+and acceptance evidence](../docs/RESOURCE_TRANSPORT_PHASE_C.md).
 
 See [the architecture and review handoff](../docs/SERVER_FOUNDATION_PHASE_A.md).
 

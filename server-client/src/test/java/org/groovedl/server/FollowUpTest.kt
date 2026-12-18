@@ -34,7 +34,7 @@ class FollowUpTest {
                 .cookieJar(CookieJar.NO_COOKIES).sslSocketFactory(ssl.socketFactory,trust).build()
             // First demonstrate the real 4.12 behavior with an ordinary repeatable POST body.
             // Then exercise the SDK through the same actual TLS server (no interceptors/fake responses).
-            for(mode in listOf("control","login","register","logout","revoke","revokeOthers","cleanup","me")) {
+            for(mode in listOf("control","login","register","logout","revoke","revokeOthers","cleanup","me","resourceGET","resourcePOST")) {
                 (ssl.serverSocketFactory.createServerSocket(0,5,InetAddress.getByName("127.0.0.1")) as SSLServerSocket).use {server->
                     server.soTimeout=1500
                     val requests=java.util.Collections.synchronizedList(mutableListOf<Pair<String,String>>())
@@ -63,7 +63,11 @@ class FollowUpTest {
                         client.newCall(Request.Builder().url(origin.value+"/api/v1/login").post("synthetic-password".toRequestBody()).build()).execute().use {assertEquals(200,it.code)}
                     } else {
                         val api=ServerApi(origin,HttpsServerTransport.synthetic(client));val token=BearerToken.parse("a".repeat(64))
-                        rejected<ProtocolFailure> {
+                        if(mode=="resourcePOST") {
+                            val result=HttpsServerTransport.synthetic(client).execute(ServerRequest(origin,"POST","/api/v1/favourites/sync",
+                                mapOf("Authorization" to "Bearer "+token.value),"{\"changes\":[]}".toByteArray(),20971520))
+                            assertEquals(503,result.status) // One-shot body prevents follow-up before a guard rejection is needed.
+                        }else rejected<ProtocolFailure> {
                             when(mode){
                                 "login"->api.login(input)
                                 "register"->api.login(LoginInput("Example","synthetic-password","Phone","synthetic-invitation"))
@@ -72,6 +76,9 @@ class FollowUpTest {
                                 "revokeOthers"->api.revokeOthers(token)
                                 "cleanup"->api.clearInactive(token)
                                 "me"->api.me(token)
+                                "resourceGET","resourcePOST"->HttpsServerTransport.synthetic(client).execute(ServerRequest(origin,
+                                    if(mode=="resourceGET")"GET"else"POST",if(mode=="resourceGET")"/api/v1/favourites/changes?after=0"else"/api/v1/favourites/sync",
+                                    mapOf("Authorization" to "Bearer "+token.value),if(mode=="resourcePOST")"{\"changes\":[]}".toByteArray()else null,20971520))
                             }
                         }
                     }

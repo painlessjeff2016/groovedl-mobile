@@ -1,0 +1,128 @@
+{
+  "contract_version": "0.4.5-draft",
+  "api_version": 1,
+  "mobile_sync_ready": false,
+  "resources": {
+    "favourites": {
+      "mutations": 100,
+      "page": 200,
+      "metadata_bytes": 8192,
+      "request_bytes": 1048576,
+      "kinds": [
+        "track",
+        "artist",
+        "album"
+      ]
+    },
+    "profiles": {
+      "mutations": 25,
+      "page": 50,
+      "metadata_bytes": 32768,
+      "request_bytes": 1048576,
+      "kinds": [
+        "profile",
+        "selection"
+      ]
+    },
+    "library": {
+      "mutations": 10,
+      "page": 2,
+      "metadata_bytes": 8388608,
+      "request_bytes": 10485760,
+      "kinds": [
+        "playlist",
+        "preferences"
+      ],
+      "playlist_occurrences": 10000
+    },
+    "songs": {
+      "mutations": 100,
+      "page": 200,
+      "metadata_bytes": 16384,
+      "request_bytes": 2097152,
+      "kinds": [
+        "track"
+      ],
+      "identity": "youtube_only"
+    }
+  },
+  "features": {
+    "dataset_generation": true,
+    "listening_history": true,
+    "provider_identity": true,
+    "structured_errors": true,
+    "revision_journals": true,
+    "tombstones": true,
+    "taste_preferences_v1": true,
+    "quarantine_projection": true,
+    "explicit_legacy_conversion": true,
+    "structured_auth_errors": true,
+    "strict_auth_credentials": true
+  },
+  "blocking_issues": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6
+  ],
+  "cursor_retention": "no_automatic_expiry",
+  "response_byte_limit": 20971520,
+  "structured_error_scope": "sync_resources_sanitize_export_auth",
+  "media_identity": {
+    "schema_version": 1,
+    "mapping_states": [
+      "unmapped",
+      "user_confirmed"
+    ],
+    "verified_mapping_supported": false,
+    "automatic_matching": false,
+    "lookup_limit": 200,
+    "page": 200,
+    "request_bytes": 131072
+  },
+  "listening_history": {
+    "schema_version": 2,
+    "qualification_version": 2,
+    "batch": 100,
+    "page": 200,
+    "request_bytes": 262144,
+    "retention": "until_explicit_deletion",
+    "timestamp_unit": "unix_ms",
+    "supported_qualification_versions": [
+      1,
+      2
+    ],
+    "provenance": [
+      "measured",
+      "legacy_qualified"
+    ]
+  },
+  "dataset_identity": {
+    "endpoint": "/api/v1/dataset",
+    "deployment_header": "X-GrooveDL-Deployment",
+    "generation_header": "X-GrooveDL-Generation",
+    "required": true,
+    "reset_status": 409,
+    "reset_code": "reset_required"
+  },
+  "taste_preferences": {
+    "schema_version": 1,
+    "sanitize_endpoint": "/api/v1/taste/sanitize",
+    "sanitize_request_bytes": 4096,
+    "personal_export_version": 2,
+    "quarantine_marker": true,
+    "account_assertion_required": true
+  },
+  "authentication": {
+    "schema_version": 1,
+    "app_session_lifetime": "until_revoked",
+    "refresh_supported": false,
+    "request_bytes": 2097152,
+    "retry_after_seconds": 300,
+    "expiry_timestamp_unit": "unix_seconds",
+    "startup_activation_required": true
+  },
+  "server_version": "0.8.9-alpha.6"
+}

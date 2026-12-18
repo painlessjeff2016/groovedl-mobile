@@ -1,0 +1,65 @@
+{
+  "commit": "24ba7894049c2684775121bd0989be40372f3b49",
+  "files": [
+    {
+      "path": "docs/openapi.yaml",
+      "git_blob": "bae6d742cd917507561ea01898386918f25229ab",
+      "sha256": "d4edfd9266a3c7920459dde0f840e2ff6eb598d7ada01d54d83951dc0ebe84a4"
+    },
+    {
+      "path": "docs/SYNC_PROTOCOL.md",
+      "git_blob": "abefee5ce3cb44b880e57c7db29860142475cc9c",
+      "sha256": "8ecbf8365ca34d6e53e6396f5e31f0aa01af85c4f31cdffd2ea3a7dbe8e728ae"
+    },
+    {
+      "path": "docs/DATASET_GENERATION.md",
+      "git_blob": "eaeffcce0c0eaa30a1481037ecfc66c73e0ee912",
+      "sha256": "51be8e4aab88d081f11484336052f1df8812477aee88ced03bd69eb9947cbfb0"
+    },
+    {
+      "path": "docs/TASTE_IMPLEMENTATION.md",
+      "git_blob": "e086c33746475832237ed8b0ef7ac71f5390991a",
+      "sha256": "1838df3a921d3857813bd868452b4fe64b19241e41422bdd0d375870bec22666"
+    },
+    {
+      "path": "docs/AUTH_SECURITY.md",
+      "git_blob": "e7ac8de26c59638d2dda30c0f6b8c1f682d000e0",
+      "sha256": "d83a904b5ec8ee2283197702ddcca853b3e78a29a836a1d7d9b99bec3aa3f394"
+    },
+    {
+      "path": "docs/portable-reserved-keys.json",
+      "git_blob": "d9d2ffd46efd4d0485104273897b58fcc0dae10c",
+      "sha256": "876391ecd5470b3a0c9e8dcf109cdd1570bba953683db29eff7b6ee048ae1159"
+    },
+    {
+      "path": "docs/taste-preferences-v1.schema.json",
+      "git_blob": "01ad39fab9bd66ea24d7018674d85eaf4577288f",
+      "sha256": "775fa7740dea0d44d495985444da50b904e27fc6c4019a326fee51aec17027d7"
+    },
+    {
+      "path": "tests/fixtures/sync-example.json",
+      "git_blob": "beb0151781d0c2d272a9381bb2296aa7c34507a2",
+      "sha256": "799425418ed5f36c45705839a256dc85b4119460caba15dc92f879ad6cf20130"
+    },
+    {
+      "path": "tests/fixtures/int64-boundaries.json",
+      "git_blob": "33c14474b37d096aaa9bcdc2d300ceec2bd8b6d2",
+      "sha256": "e0418a5085aa61c6992caff816d2ca1a160a425f9c4f9e215e1d61c682a2caef"
+    },
+    {
+      "path": "tests/fixtures/exact-metadata.json",
+      "git_blob": "40e1b992425a5fd2a13ff208a4d307c6e39beb4e",
+      "sha256": "d6151cbcc8dbe2bb0251ef96dd86e8122f92fd50a3140696f874ae8330df5d12"
+    },
+    {
+      "path": "tests/fixtures/taste-preferences-v1.json",
+      "git_blob": "6401248f1034e91ec87790983fe16ff2e51b7138",
+      "sha256": "22a60b9a4b2bb9cef11f91aa0afe5c04c461139350d68ad5ac5959d2f1d72f69"
+    },
+    {
+      "path": "tests/fixtures/capabilities-response.json",
+      "git_blob": "e3cb4a5a21cfb86c2a093b0de2c5f189cbeb27fc",
+      "sha256": "7b5ff2c674241ceae01ff13e8098f1137086262384011acce9f21630d67fdec8"
+    }
+  ]
+}
