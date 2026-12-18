@@ -10,15 +10,28 @@ internal class MemoryResources:ResourceStorage {
     var beforeCommit:(()->Unit)?=null
     var afterCommit:(()->Unit)?=null
     @Synchronized override fun <T> transaction(partition:PartitionKey,resource:Resource,finalCommit:((()->Unit)->Unit),work:(ResourceTransaction)->T):T {
-        val k=partition to resource;val local=data[k].orEmpty().toMutableMap();var dirty=false
-        val t=object:ResourceTransaction {
-            override val partitionVersion=versions[partition]?:0L
-            override fun get(key:String)=local[key]
-            override fun put(key:String,value:String){dirty=true;local[key]=value}
-            override fun remove(key:String){dirty=true;local.remove(key)}
-            override fun names(prefix:String)=local.keys.filter{it.startsWith(prefix)}.sorted()
+        val snapshots=mutableMapOf<Pair<PartitionKey,Resource>,MutableMap<String,String>>()
+        val initial=mutableMapOf<PartitionKey,Long>();val dirty=mutableSetOf<PartitionKey>()
+        fun view(p:PartitionKey,r:Resource):ResourceTransaction {
+            val key=p to r;val local=snapshots.getOrPut(key){data[key].orEmpty().toMutableMap()}
+            val version=initial.getOrPut(p){versions[p]?:0L}
+            return object:ResourceTransaction {
+                override val partitionVersion=version
+                override fun at(partition:PartitionKey,resource:Resource)=view(partition,resource)
+                override fun get(key:String)=local[key]
+                override fun put(key:String,value:String){dirty+=p;local[key]=value}
+                override fun remove(key:String){dirty+=p;local.remove(key)}
+                override fun names(prefix:String)=local.keys.filter{it.startsWith(prefix)}.sorted()
+            }
         }
-        val v=work(t);if(dirty)beforeCommit?.invoke();finalCommit{if(dirty){data[k]=local;versions[partition]=Math.addExact(t.partitionVersion,1)}};if(dirty)afterCommit?.invoke();return v
+        val v=work(view(partition,resource));if(dirty.isNotEmpty())beforeCommit?.invoke()
+        finalCommit {
+            // Model SQLite's writer snapshot even when a reentrant test hook changes storage.
+            need(initial.all{(p,n)->(versions[p]?:0L)==n})
+            for((key,local) in snapshots)if(key.first in dirty)data[key]=local
+            for(p in dirty)versions[p]=Math.addExact(initial.getValue(p),1)
+        }
+        if(dirty.isNotEmpty())afterCommit?.invoke();return v
     }
 }
 internal class FakeResourceAccess(override val partition:PartitionKey=partitionA):ResourceAccess {

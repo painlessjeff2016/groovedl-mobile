@@ -154,7 +154,7 @@ class WireMutation(val key:String,val kind:String,val baseRevision:Long,val dele
     fun json()=ExactJson.obj("key" to ExactJson.text(key),"kind" to ExactJson.text(kind),"base_revision" to jlong(baseRevision),"deleted" to jbool(deleted),"metadata" to metadata)
     fun validate(r:Resource,base:RemoteRecord?) {
         r.identity(key,kind);need(baseRevision>=0 && baseRevision==(base?.revision?:0L))
-        if(base!=null)need(!base.quarantined && base.kind==kind)
+        if(base!=null)need(!base.quarantined && base.key==key && base.kind==kind)
         if(deleted)need(base!=null)
         r.metadata(key,kind,metadata,deleted,false,base?.takeUnless{it.deleted}?.metadata)
     }
@@ -187,7 +187,11 @@ class MutationResult(val key:String,val status:String,val revision:Long?,val cur
         val o=v.objectFields();keys(o,"results");val a=array(o.required("results"));need(a.size==sent.size)
         return a.mapIndexed{i,x->val f=x.objectFields();val k=f.string("key");need(k==sent[i].key)
             when(val s=f.string("status")) {
-                "applied","unchanged"->{keys(f,"key","status","revision");MutationResult(k,s,ExactJson.int64(f.required("revision"),true),null)}
+                "applied","unchanged"->{
+                    keys(f,"key","status","revision");val revision=ExactJson.int64(f.required("revision"),true)
+                    need(if(s=="applied")revision>sent[i].baseRevision else revision>=sent[i].baseRevision)
+                    MutationResult(k,s,revision,null)
+                }
                 "conflict"->{keys(f,"key","status","current");val c=f.required("current");val record=if(c===JsonValue.Null)null else RemoteRecord.parse(r,c).also{need(it.key==k)};MutationResult(k,s,null,record)}
                 else->throw ProtocolFailure()
             }

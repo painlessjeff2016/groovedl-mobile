@@ -4,81 +4,106 @@ import java.security.MessageDigest
 import java.util.UUID
 
 class RecoveryDifference(val resource:Resource,val key:String,val oldRemote:JsonValue?,val oldIntents:List<JsonValue>,val newRemote:JsonValue?) {override fun toString()="[recovery difference]"}
-class RecoveryReview internal constructor(internal val digest:String,internal val version:Long,internal val evidence:JsonValue,val differences:List<RecoveryDifference>) {override fun toString()="[generation recovery review]"}
-/** Explicit isolated new-generation bootstrap. Does not move, replay, rebase or delete old work. */
+class RecoveryReview internal constructor(internal val digest:String,internal val version:Long,internal val oldVersion:Long,
+    internal val stage:String,internal val evidence:JsonValue,val differences:List<RecoveryDifference>) {override fun toString()="[generation recovery review]"}
+/** All old/new resource namespaces share one writer snapshot. Promotion never reissues old intent. */
 class GenerationRecovery(private val old:PartitionKey,private val access:ResourceAccess,private val store:ResourceStorage,
                          private val capabilities:Capabilities,private val localEvidence:()->JsonValue={JsonValue.Null}) {
     private val fresh=access.partition
     init {
+        PartitionKey.parse(old.json());PartitionKey.parse(fresh.json())
         need(old.origin==fresh.origin&&old.deployment==fresh.deployment&&old.account==fresh.account&&old.generation!=fresh.generation)
     }
-    private fun <T> freshTx(r:Resource,finalCheck:()->Unit={},work:(ResourceTransaction)->T)=store.transaction(fresh,r,{c->access.check();access.commit{finalCheck();c()}}){t->access.check();work(t)}
+    private fun evidence():JsonValue {
+        val value=ExactJson.parse(bytes(localEvidence()),1_000_000,4096)
+        need(!PortableMetadata.sensitive(value));return value
+    }
+    private fun <T> freshTx(finalCheck:()->Unit={},work:(ResourceTransaction)->T):T {
+        access.check();need(access.partition==fresh)
+        return store.transaction(fresh,Resource.LIBRARY,{commit->
+            access.commit({need(access.partition==fresh);finalCheck()},commit)
+        }){t->access.check();work(t)}
+    }
     fun begin(confirmed:Boolean) {
-        need(confirmed);access.check()
-        // Freeze the captured old partition first, never bind its requests to the new headers.
-        for(r in Resource.entries)store.transaction(old,r,{it()}){it.put("frozen","1")}
-        val existing=freshTx(Resource.LIBRARY){it.get("stage-id")}
-        val version=freshTx(Resource.LIBRARY){it.partitionVersion}
-        if(existing==null)for(r in Resource.entries)freshTx(r){t->need(t.names("remote/").isEmpty()&&t.names("wire/").isEmpty()&&t.get("bootstrap")==null&&t.get("cursor")==null)}
-        freshTx(Resource.LIBRARY){t->
-            if(t.get("stage-id")==null){need(t.partitionVersion==version);t.put("stage-id",UUID.randomUUID().toString())}
+        need(confirmed)
+        freshTx {t->
+            for(r in Resource.entries)t.at(old,r).put("frozen","1")
+            if(t.get("stage-id")==null) {
+                for(r in Resource.entries) {
+                    val v=t.at(fresh,r)
+                    need(v.names("remote/").isEmpty()&&v.names("wire/").isEmpty()&&v.get("bootstrap")==null&&v.get("cursor")==null)
+                }
+                t.put("stage-id",UUID.randomUUID().toString())
+            }
             need(t.get("stage-promoted")==null)
         }
     }
-    /** Explicit restart after a frozen attempt. Archive partial staged values before clearing
-     * its active namespace; every interrupted boundary remains blocked and recoverable. */
+    /** Archive and clear an aborted attempt atomically, retaining all original values. */
     fun restartAborted(confirmed:Boolean) {
-        need(confirmed);access.check()
-        val id=freshTx(Resource.LIBRARY){t->need(t.get("stage-aborted")=="1"&&t.get("stage-promoted")==null);t.get("stage-id")?:throw ResourceStopped()}
-        for(r in Resource.entries)freshTx(r){t->
-            for(name in t.names("").filterNot{it.startsWith("abandoned/")||it in setOf("stage-id","stage-aborted")}) {
-                val value=t.get(name)!!;val archive="abandoned/$id/$name";val retained=t.get(archive)
-                need(retained==null||retained==value);t.put(archive,value);t.remove(name)
+        need(confirmed)
+        freshTx {t->
+            need(t.get("stage-aborted")=="1"&&t.get("stage-promoted")==null)
+            val id=t.get("stage-id")?:throw ResourceStopped()
+            for(r in Resource.entries) {
+                val v=t.at(fresh,r)
+                for(name in v.names("").filterNot{it.startsWith("abandoned/")||it in setOf("stage-id","stage-aborted")}) {
+                    val raw=v.get(name)!!;val archive="abandoned/$id/$name";val retained=v.get(archive)
+                    need(retained==null||retained==raw);v.put(archive,raw);v.remove(name)
+                }
             }
+            t.put("stage-id",UUID.randomUUID().toString());t.remove("stage-aborted")
         }
-        freshTx(Resource.LIBRARY){t->t.put("stage-id",UUID.randomUUID().toString());t.remove("stage-aborted")}
     }
     fun bootstrap(maxPages:Int):Boolean {
         return try {
-            need(freshTx(Resource.LIBRARY){it.get("stage-id")!=null&&it.get("stage-promoted")==null})
+            need(freshTx{it.get("stage-id")!=null&&it.get("stage-promoted")==null&&it.get("stage-aborted")==null})
             ResourceEngine(access,store,capabilities).bootstrap(maxPages)
         }catch(e:Exception){
-            if(e is ResourceReset||e is StaleSession||e is ExplicitActivationRequired){store.transaction(fresh,Resource.LIBRARY,{it()}){if(it.get("stage-id")!=null)it.put("stage-aborted","1")}}
+            if(e is ResourceReset||e is StaleSession||e is ExplicitActivationRequired) {
+                store.transaction(fresh,Resource.LIBRARY,{it()}){if(it.get("stage-id")!=null)it.put("stage-aborted","1")}
+            }
             throw e
         }
     }
-    private fun snapshot():Triple<String,Long,List<RecoveryDifference>> {
-        access.check();need(ResourceEngine(access,store,capabilities).bootstrapComplete())
-        val stage=freshTx(Resource.LIBRARY){need(it.get("stage-aborted")==null&&it.get("stage-id")!=null);it.get("stage-id")!!}
-        val version=freshTx(Resource.LIBRARY){it.partitionVersion}
-        val oldVersion=store.transaction(old,Resource.LIBRARY,{it()}){it.partitionVersion}
+    private fun snapshot(t:ResourceTransaction,local:JsonValue):RecoveryReview {
+        need(bootstrapReady(t,fresh))
+        need(t.get("stage-aborted")==null&&t.get("stage-promoted")==null)
+        val stage=t.get("stage-id")?:throw ResourceStopped()
+        val oldVersion=t.at(old,Resource.LIBRARY).partitionVersion
         val digest=MessageDigest.getInstance("SHA-256")
         fun feed(s:String){val raw=s.toByteArray(Charsets.UTF_8);digest.update(raw.size.toString().toByteArray());digest.update(0);digest.update(raw)}
         feed(ExactJson.encode(old.json()));feed(ExactJson.encode(fresh.json()));feed(stage)
-        val evidence=localEvidence();need(!PortableMetadata.sensitive(evidence));feed(ExactJson.encode(evidence))
+        feed(oldVersion.toString());feed(t.partitionVersion.toString());feed(ExactJson.encode(local))
         val differences=mutableListOf<RecoveryDifference>()
         for(r in Resource.entries) {
-            val before=store.transaction(old,r,{it()}){t->t.names("remote/").associateWith{t.get(it)!!} to t.names("wire/").map{t.get(it)!!}}
-            val after=freshTx(r){t->t.names("remote/").associateWith{t.get(it)!!}}
-            for((k,v) in before.first.toSortedMap()){feed(k);feed(v)}
-            before.second.forEach(::feed)
-            for((k,v) in after.toSortedMap()){feed(k);feed(v)}
-            val intents=before.second.map{ExactJson.parse(it,3_100_000,4096).also{v->need(!PortableMetadata.sensitive(v))}}
+            val before=t.at(old,r);val after=t.at(fresh,r)
+            need(before.get("frozen")=="1")
+            fun remotes(v:ResourceTransaction)=v.names("remote/").associateWith {name->retainedRemote(v,r,name)!!.json()}
+            val prior=remotes(before);val current=remotes(after)
+            val intents=before.names("wire/").map{retainedWire(before,r,it)}
+            for((key,value) in prior.toSortedMap()){feed(key);feed(ExactJson.encode(value))}
+            for(value in intents)feed(ExactJson.encode(value))
+            for((key,value) in current.toSortedMap()){feed(key);feed(ExactJson.encode(value))}
             val intentKeys=intents.map{it.objectFields().required("mutation").objectFields().string("key")}
-            for(k in (before.first.keys+after.keys+intentKeys.map{"remote/$it"}).sorted()) {
-                val b=before.first[k]?.let{ExactJson.parse(it)};val a=after[k]?.let{ExactJson.parse(it)}
-                val pending=intents.filter{it.objectFields().required("mutation").objectFields().string("key")==k.removePrefix("remote/")}
-                if(!StructuralJson.equal(a,b)||pending.isNotEmpty())differences+=RecoveryDifference(r,k.removePrefix("remote/"),b,pending,a)
+            for(name in (prior.keys+current.keys+intentKeys.map{"remote/$it"}).sorted()) {
+                val pending=intents.filter{it.objectFields().required("mutation").objectFields().string("key")==name.removePrefix("remote/")}
+                if(!StructuralJson.equal(prior[name],current[name])||pending.isNotEmpty())differences+=RecoveryDifference(r,name.removePrefix("remote/"),prior[name],pending,current[name])
             }
         }
-        access.check();need(freshTx(Resource.LIBRARY){it.partitionVersion}==version)
-        need(store.transaction(old,Resource.LIBRARY,{it()}){it.partitionVersion}==oldVersion)
-        return Triple(digest.digest().joinToString(""){"%02x".format(it)},version,differences)
+        return RecoveryReview(digest.digest().joinToString(""){"%02x".format(it)},t.partitionVersion,oldVersion,stage,local,differences)
     }
-    fun review():RecoveryReview {val (hash,version,diff)=snapshot();return RecoveryReview(hash,version,localEvidence(),diff)}
-    /** Approval promotes staged remote baseline only. Reissuing reconciled intents is separate. */
+    fun review():RecoveryReview {
+        val local=evidence() // Only this immutable snapshot is hashed and returned.
+        return freshTx({need(StructuralJson.equal(evidence(),local))}){snapshot(it,local)}
+    }
+    /** Rebuild and validate the same review under the old/new writer snapshot at promotion. */
     fun approve(review:RecoveryReview,confirmed:Boolean) {
-        need(confirmed);val current=snapshot();need(current.first==review.digest)
-        freshTx(Resource.LIBRARY,{need(StructuralJson.equal(localEvidence(),review.evidence))}){t->need(t.partitionVersion==review.version&&t.get("stage-aborted")==null);t.put("stage-promoted",t.get("stage-id")!!);t.put("review-digest",review.digest)}
+        need(confirmed);val local=evidence()
+        freshTx({need(StructuralJson.equal(evidence(),local))}) {t->
+            val current=snapshot(t,local)
+            need(current.digest==review.digest&&current.version==review.version&&current.oldVersion==review.oldVersion&&
+                current.stage==review.stage&&StructuralJson.equal(current.evidence,review.evidence))
+            t.put("stage-promoted",current.stage);t.put("review-digest",current.digest)
+        }
     }
 }

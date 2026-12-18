@@ -14,6 +14,7 @@ class PhaseCSourceTest {
         listOf("revision_journals","tombstones","quarantine_projection","taste_preferences_v1","structured_errors").associateWith{true},listOf(1,2,3,4,5,6))
     private class Access(override val partition:PartitionKey):ResourceAccess {
         var live=true;var sent=false
+        var libraryRecord:RemoteRecord?=null
         override fun check(){if(!live)throw StaleSession()}
         override fun commit(block:()->Unit){check();block()}
         override fun freeze(){live=false}
@@ -22,8 +23,13 @@ class PhaseCSourceTest {
             val raw=if(method=="POST") {
                 sent=true
                 val changes=(ExactJson.parse(body!!) as JsonValue.Obj).fields["changes"] as JsonValue.Arr
-                val key=((changes.items.single() as JsonValue.Obj).fields["key"] as JsonValue.Str).value
+                val mutation=(changes.items.single() as JsonValue.Obj).fields
+                val key=(mutation["key"] as JsonValue.Str).value
+                if(resource==Resource.LIBRARY)libraryRecord=RemoteRecord(key,"playlist",7,(mutation["deleted"] as JsonValue.Bool).value,mutation.getValue("metadata"))
                 "{\"results\":[{\"key\":\"$key\",\"status\":\"applied\",\"revision\":7}]}"
+            }else if(resource==Resource.LIBRARY&&libraryRecord!=null) {
+                val after=path.substringAfter("after=").toLong();val record=libraryRecord!!
+                ExactJson.encode(ExactJson.obj("changes" to JsonValue.Arr(if(record.revision>after)listOf(record.json())else emptyList()),"cursor" to JsonValue.Num(maxOf(after,record.revision).toString()),"has_more" to JsonValue.Bool(false)))
             }else if(sent&&resource==Resource.FAVOURITES)"{\"changes\":[{\"key\":\"tido:1\",\"kind\":\"track\",\"metadata\":{\"title\":\"Approved\"},\"deleted\":false,\"revision\":7}],\"cursor\":7,\"has_more\":false}"
             else "{\"changes\":[],\"cursor\":0,\"has_more\":false}"
             return ServerResponse(200,mapOf("Content-Type" to listOf("application/json"),"Cache-Control" to listOf("no-store"),"X-GrooveDL-Deployment" to listOf(partition.deployment),"X-GrooveDL-Generation" to listOf(partition.generation)),raw.toByteArray())
@@ -63,6 +69,50 @@ class PhaseCSourceTest {
                 assertEquals(1,e.retained(Resource.LIBRARY).size)
             }
             store.database.close();db.close()
+        }finally{c.dispose()}
+    }
+    @Test fun reviewedCurrentPlaylistDeletionAcknowledgesAndReopensWithoutResurrection() {
+        val c=MusicFixtureContext(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            val db=LocalMusicDatabase(c);val scope=db.partition(p);val playlists=SavedPlaylists(c,scope)
+            val saved=playlists.save("Delete explicitly",List(3){Row("track","native:1","Repeated")})
+            val metadata=ExactJson.obj("name" to JsonValue.Str(saved.title),"tracks" to JsonValue.Arr(saved.occurrenceIds.map{ExactJson.obj("id" to JsonValue.Str(it),"title" to JsonValue.Str("Repeated"))}))
+            val access=Access(p).apply{libraryRecord=RemoteRecord(saved.id,"playlist",5,false,metadata)}
+            playlists.delete(saved.id);val deletion=db.outbox(scope).last();assertTrue(deletion.record.deleted);assertNull(db.get(scope,"playlist",saved.id))
+            val source=ReviewedResourceSource.review(db,scope,deletion.id)
+            val intent=ApprovedResourceIntent(uuid(),deletion.record.revision,saved.id,"playlist",true,ExactJson.obj(),deletion.id)
+            SQLiteResourceStorage(c).use{resources->
+                val e=ResourceEngine(access,resources,caps);e.bootstrap(4)
+                try{source.prepare(e,Resource.LIBRARY,ApprovedResourceIntent(uuid(),deletion.record.revision,uuid(),"playlist",true,ExactJson.obj(),deletion.id),true);fail()}catch(_:UserError){}
+                val other=ResourceEngine(Access(p.copy(account="foreign")),resources,caps);other.bootstrap(4)
+                try{source.prepare(other,Resource.LIBRARY,intent,true);fail()}catch(_:UserError){}
+                source.prepare(e,Resource.LIBRARY,intent,true)
+                assertEquals(PushProgress.ACKNOWLEDGED,e.pushOne(Resource.LIBRARY));assertEquals(5L,e.cursor(Resource.LIBRARY));assertTrue(e.bootstrap(4));assertEquals(7L,e.cursor(Resource.LIBRARY))
+            }
+            SQLiteResourceStorage(c).use{resources->
+                val reopened=ResourceEngine(access,resources,caps);assertTrue(reopened.view(Resource.LIBRARY,saved.id).remote!!.deleted)
+                assertEquals("acked",jsonObject(ExactJson.encode(reopened.retained(Resource.LIBRARY).single())).text("state"))
+            }
+            assertTrue(db.currentSnapshot(scope,"playlist",saved.id)!!.first.deleted);assertTrue(db.currentSnapshot(scope,"playlist",saved.id)!!.second.isEmpty());assertNull(playlists.get(saved.id));assertEquals(2,db.outbox(scope).size)
+            playlists.database.close();db.close()
+        }finally{c.dispose()}
+    }
+    @Test fun stalePlaylistDeletionAndUnknownRemoteTargetRemainRetainedWithoutUpload() {
+        val c=MusicFixtureContext(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            val db=LocalMusicDatabase(c);val scope=db.partition(p);val playlists=SavedPlaylists(c,scope)
+            val saved=playlists.save("Retain",listOf(Row("track","native:1","Repeated")))
+            val original=db.currentSnapshot(scope,"playlist",saved.id)!!
+            playlists.delete(saved.id);val deletion=db.outbox(scope).last();val source=ReviewedResourceSource.review(db,scope,deletion.id)
+            val intent=ApprovedResourceIntent(uuid(),deletion.record.revision,saved.id,"playlist",true,ExactJson.obj(),deletion.id)
+            SQLiteResourceStorage(c).use{resources->
+                val e=ResourceEngine(Access(p),resources,caps);e.bootstrap(4)
+                try{source.prepare(e,Resource.LIBRARY,intent,true);fail()}catch(_:ProtocolFailure){} // No known remote base.
+                db.replace(scope,"playlist",saved.id,original.first.payload,original.second,expected=deletion.record.revision)
+                try{source.prepare(e,Resource.LIBRARY,intent,true);fail()}catch(_:ProtocolFailure){}
+                assertTrue(e.retained(Resource.LIBRARY).isEmpty());assertEquals(3,db.outbox(scope).size);assertFalse(db.currentSnapshot(scope,"playlist",saved.id)!!.first.deleted)
+            }
+            playlists.database.close();db.close()
         }finally{c.dispose()}
     }
     @Test fun acknowledgementOfOldFrozenIntentCannotEraseNewerLocalEdit() {

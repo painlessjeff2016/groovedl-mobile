@@ -33,6 +33,8 @@ data class VaultHeader(val revision: Long, val enabled: Boolean, val owners: Set
 
 /** Implementations must serialize read/CAS across all instances sharing a backing file. */
 interface CredentialVault {
+    /** Hold the backing-store lock through a final resource commit. Unsupported stores fail closed. */
+    fun <T> withRevision(expectedRevision:Long, block:()->T):T = throw StorageFailure()
     fun header(): VaultHeader
     fun credential(): ServerCredential?
     fun save(expectedRevision: Long, credential: ServerCredential?, operation: String = UUID.randomUUID().toString()): Boolean
@@ -77,6 +79,17 @@ class AtomicCredentialVault(private val blob: DurableBlob, private val cipher: C
         blob.replace(bytes)
     }
     private fun <T> safely(action: () -> T): T = try { blob.locked(action) } catch (_: Exception) { throw StorageFailure() }
+    override fun <T> withRevision(expectedRevision:Long, block:()->T):T {
+        var callback=false
+        try {return blob.locked {
+            val h=try{read().header}catch(_:Exception){throw StorageFailure()}
+            if(!h.enabled||h.revision!=expectedRevision)throw StaleSession()
+            callback=true;block() // Never reacquire this non-reentrant backing-file lock.
+        }}catch(e:Exception){
+            if(callback||e is StaleSession||e is StorageFailure)throw e
+            throw StorageFailure()
+        }
+    }
     override fun header() = safely { read().header }
     override fun credential(): ServerCredential? = safely {
         val record = read()

@@ -19,7 +19,7 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
     val partition:PartitionKey get()=p
     private fun <T> tx(r:Resource,finalCheck:()->Unit={},work:(ResourceTransaction)->T):T {
         access.check();if(access.partition!=p)throw ResourceReset()
-        return storage.transaction(p,r,{commit->access.check();access.commit{if(access.partition!=p)throw ResourceReset();finalCheck();commit()}}){t->
+        return storage.transaction(p,r,{commit->access.check();access.commit({if(access.partition!=p)throw ResourceReset();finalCheck()},commit)}){t->
             access.check();if(t.get("frozen")!=null)throw ResourceReset();work(t)
         }
     }
@@ -28,33 +28,25 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
         // Only append the captured OLD partition's frozen marker. No credential or new pin is used.
         for(r in Resource.entries)storage.transaction(p,r,{it()}){it.put("frozen","1")}
     }
-    private fun requirePromotion() = tx(Resource.LIBRARY){t->
-        val stage=t.get("stage-id")
-        if(stage!=null)need(t.get("stage-promoted")==stage)
-    }
     private fun adapter(r:Resource)=ResourceAdapter(r,access,capabilities)
-    private fun readWire(raw:String):JsonValue {
-        val value=ExactJson.parse(raw,3_100_000,4096)
-        need(!PortableMetadata.sensitive(value));return value
-    }
-    private fun long(t:ResourceTransaction,k:String)=t.get(k)?.let{ExactJson.int64(ExactJson.parse(it))}?:0L
-    private fun record(t:ResourceTransaction,r:Resource,k:String)=t.get("remote/$k")?.let{RemoteRecord.parse(r,ExactJson.parse(it,1_000_000,4096))}
+    private fun long(t:ResourceTransaction,k:String)=resourceLong(t,k)
+    private fun record(t:ResourceTransaction,r:Resource,k:String)=retainedRemote(t,r,"remote/$k")
     fun cursor(r:Resource):Long=tx(r){long(it,"cursor")}
-    fun view(r:Resource,key:String):ResourceView=tx(r){t->ResourceView(record(t,r,key),t.names("wire/").mapNotNull{n->val v=readWire(t.get(n)!!);v.takeIf{it.objectFields().required("mutation").objectFields().string("key")==key}})}
-    fun bootstrapComplete():Boolean=Resource.entries.all{r->tx(r){it.get("bootstrap")=="1"&&it.get("needs-pull")==null}}
+    fun view(r:Resource,key:String):ResourceView=tx(r){t->ResourceView(record(t,r,key),t.names("wire/").mapNotNull{n->val v=retainedWire(t,r,n);v.takeIf{it.objectFields().required("mutation").objectFields().string("key")==key}})}
+    fun bootstrapComplete():Boolean=tx(Resource.LIBRARY){bootstrapReady(it,p)}
     fun pullPage(r:Resource):Boolean {
-        val ticket=tx(r){long(it,"cursor") to long(it,"serial")}
+        val ticket=tx(r){Triple(long(it,"cursor"),long(it,"serial"),long(it,"refresh-epoch"))}
         val page=try{adapter(r).changes(ticket.first)}catch(e:ResourceReset){freeze();throw e}
         access.check()
         return tx(r){t->
-            need(long(t,"cursor")==ticket.first&&long(t,"serial")==ticket.second)
+            need(long(t,"cursor")==ticket.first&&long(t,"serial")==ticket.second&&long(t,"refresh-epoch")==ticket.third)
             for(v in page.changes) {
                 val previous=record(t,r,v.key)
                 need(previous==null||v.revision>previous.revision&&v.kind==previous.kind)
                 t.put("remote/${v.key}",ExactJson.encode(v.json()))
             }
             t.put("cursor",page.cursor.toString());t.put("serial",Math.addExact(ticket.second,1).toString())
-            if(!page.more){t.put("bootstrap","1");t.remove("needs-pull")}
+            if(page.more)t.put("bootstrap","0")else{t.put("bootstrap","1");t.remove("needs-pull")}
             !page.more
         }
     }
@@ -67,13 +59,13 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
                 pullPage(r)
             }
         }
-        return true
+        return bootstrapComplete()
     }
     /** reviewedSource is checked before AND after storage waits. It must not return live-row projections. */
     fun prepare(r:Resource,intent:ApprovedResourceIntent,reviewedSource:()->Boolean) {
-        uuid4(intent.operation);uuid4(intent.sourceOperation);need(intent.sourceRevision>0);need(reviewedSource());need(bootstrapComplete());requirePromotion()
+        uuid4(intent.operation);uuid4(intent.sourceOperation);need(intent.sourceRevision>0);need(reviewedSource());need(bootstrapComplete())
         tx(r,{need(reviewedSource())}){t->
-            need(reviewedSource())
+            requireResourceAdmission(t,p);need(reviewedSource())
             prepareInTransaction(t,r,intent)
         }
     }
@@ -84,9 +76,9 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
             val mapping="source/${intent.sourceOperation}/${intent.key}"
             val mapped=t.get(mapping);need(mapped==null||mapped==intent.operation)
             val name="wire/${intent.operation}";val existing=t.get(name)
-            if(existing!=null){need(StructuralJson.equal(readWire(existing).objectFields().required("intent"),intent.json()));return}
+            if(existing!=null){need(StructuralJson.equal(retainedWire(t,r,name).objectFields().required("intent"),intent.json()));return}
             need(t.names("wire/").none { name->
-                val other=readWire(t.get(name)!!).objectFields()
+                val other=retainedWire(t,r,name).objectFields()
                 other.required("mutation").objectFields().string("key")==intent.key&&other.string("state")!="acked"&&other["resolved_by"]==null
             })
             val base=record(t,r,intent.key)
@@ -105,11 +97,11 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
     /** An explicit NEW reviewed edit after conflict; no retry-time merging or implicit rebase. */
     fun reconcile(r:Resource,previousOperation:String,newIntent:ApprovedResourceIntent,reviewedRemote:JsonValue,
                   confirmed:Boolean,reviewedSource:()->Boolean) {
-        need(confirmed&&reviewedSource());need(bootstrapComplete());requirePromotion()
+        need(confirmed&&reviewedSource());need(bootstrapComplete())
         uuid4(newIntent.operation);uuid4(newIntent.sourceOperation);need(newIntent.sourceRevision>0)
         tx(r,{need(reviewedSource())}){t->
-            need(reviewedSource())
-            val previous=readWire(t.get("wire/$previousOperation")?:throw ResourceStopped()).objectFields()
+            requireResourceAdmission(t,p);need(reviewedSource())
+            val previous=retainedWire(t,r,"wire/$previousOperation").objectFields()
             need(previous.string("state")=="conflict"&&previous["resolved_by"]==null)
             need(previous.required("mutation").objectFields().string("key")==newIntent.key)
             val current=record(t,r,newIntent.key)?.json()?:JsonValue.Null
@@ -120,6 +112,7 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
         }
     }
     private fun batch(r:Resource):PreparedBatch?=tx(r){t->
+        requireResourceAdmission(t,p)
         fun names(raw:String)=array(ExactJson.parse(raw)).map{it.string()}
         fun encoded(ops:List<String>)=ExactJson.encode(JsonValue.Arr(ops.map{ExactJson.text(it)}))
         fun choose():PreparedBatch? {
@@ -132,7 +125,7 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
             }else {
                 val selected=mutableListOf<String>();val mutations=mutableListOf<WireMutation>();val used=mutableSetOf<String>()
                 for(n in t.names("wire/")) {
-                    val o=readWire(t.get(n)!!).objectFields()
+                    val o=retainedWire(t,r,n).objectFields()
                     if(o.string("state")!="ready"||o.long("due")>nowSeconds())continue
                     if(o.long("attempts")>=5){t.put(n,ExactJson.encode(JsonValue.Obj(o+("state" to ExactJson.text("stopped")))));continue}
                     val m=WireMutation.parse(o.required("mutation"));if(!used.add(m.key))continue
@@ -145,7 +138,7 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
             if(ops.isNotEmpty())t.put("retry-batch",encoded(ops))
         }
         if(ops.isEmpty())return null
-        val rows=ops.map{readWire(t.get("wire/$it")?:throw ResourceStopped()).objectFields()}
+        val rows=ops.map{retainedWire(t,r,"wire/$it").objectFields()}
         if(rows.all{it.string("state")=="stopped"}){t.remove("retry-batch");return choose()}
         if(rows.any{it.string("state")!="ready"||it.long("due")>nowSeconds()})return null
         val mutations=rows.map{row->
@@ -159,11 +152,19 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
         choose()
     }
     fun pushOne(r:Resource):PushProgress {
-        need(bootstrapComplete());requirePromotion()
+        need(bootstrapComplete())
         val b=batch(r)?:return PushProgress.EMPTY
         // Claim durably BEFORE send. In-flight state also survives response loss/process death.
         val requestId=UUID.randomUUID().toString()
-        tx(r){t->for(op in b.operations){val n="wire/$op";val o=readWire(t.get(n)!!).objectFields();need(o.string("state")=="ready");t.put(n,ExactJson.encode(JsonValue.Obj(o+mapOf("state" to ExactJson.text("sending"),"request" to ExactJson.text(requestId),"attempts" to jlong(Math.addExact(o.long("attempts"),1))))))}}
+        tx(r){t->
+            requireResourceAdmission(t,p)
+            for((i,op) in b.operations.withIndex()) {
+                val n="wire/$op";val o=retainedWire(t,r,n).objectFields()
+                need(o.string("state")=="ready"&&StructuralJson.equal(o.required("mutation"),b.mutations[i].json()))
+                t.put(n,ExactJson.encode(JsonValue.Obj(o+mapOf("state" to ExactJson.text("sending"),"request" to ExactJson.text(requestId),"attempts" to jlong(Math.addExact(o.long("attempts"),1))))))
+            }
+            t.put("in-flight",requestId);t.put("refresh-epoch",Math.addExact(long(t,"refresh-epoch"),1).toString())
+        }
         val results=try{adapter(r).push(b.body,b.mutations)}catch(e:ResourceReset){freeze();throw e}
         catch(e:Exception){
             if(e is StaleSession||e is ExplicitActivationRequired||e is ServerFailure&&e.status in setOf(401,429)||e is ResourceHttpFailure&&e.status==401)throw e
@@ -171,6 +172,8 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
             val split=status in setOf(413,507)&&b.operations.size>1
             val retry=e is TransportFailure || status==429 || status in 500..599 && status!=507
             tx(r){t->
+                need(t.get("in-flight")==requestId)
+                t.remove("in-flight");t.put("refresh-epoch",Math.addExact(long(t,"refresh-epoch"),1).toString())
                 if(split) {
                     val middle=(b.operations.size/2).coerceAtLeast(1)
                     val groups=listOf(b.operations.take(middle),b.operations.drop(middle))
@@ -178,7 +181,7 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
                     t.put("batch-queue",ExactJson.encode(JsonValue.Arr(groups.map{group->JsonValue.Arr(group.map{ExactJson.text(it)})}+queued)))
                     t.remove("retry-batch")
                 }
-                for(op in b.operations){val n="wire/$op";val o=readWire(t.get(n)!!).objectFields();need(o.string("request")==requestId&&o.string("state")=="sending")
+                for(op in b.operations){val n="wire/$op";val o=retainedWire(t,r,n).objectFields();need(o.string("request")==requestId&&o.string("state")=="sending")
                     val attempts=o.long("attempts");val delay=if(status==429)(e as ResourceHttpFailure).retrySeconds?:300 else (1L shl attempts.toInt().coerceAtMost(8))
                     val j=jitter();need(j in 1..10)
                     val ready=split||retry&&attempts<5
@@ -190,12 +193,14 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
         tx(r){t->
             // Parse/validate the complete response before entering this transaction.
             for((i,op) in b.operations.withIndex()) {
-                val n="wire/$op";val o=readWire(t.get(n)!!).objectFields()
+                val n="wire/$op";val o=retainedWire(t,r,n).objectFields()
                 need(o.string("request")==requestId&&o.string("state")=="sending"&&StructuralJson.equal(o.required("mutation"),b.mutations[i].json()))
                 val result=results[i]
                 val evidence=if(result.status=="conflict")result.current?.json()?:JsonValue.Null else jlong(result.revision!!)
                 t.put(n,ExactJson.encode(JsonValue.Obj(o+mapOf("state" to ExactJson.text(if(result.status=="conflict")"conflict"else"acked"),"server" to evidence))))
             }
+            need(t.get("in-flight")==requestId)
+            t.remove("in-flight");t.put("refresh-epoch",Math.addExact(long(t,"refresh-epoch"),1).toString())
             t.remove("retry-batch")
             t.put("needs-pull","1") // Push revisions are NEVER cursors. Re-pull even for unchanged/conflict.
         }
@@ -204,11 +209,13 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
     /** Explicit restart action after verifying the same captured partition, never unattended. */
     fun recoverInterrupted(r:Resource,confirmed:Boolean) {
         need(confirmed)
-        tx(r){t->for(n in t.names("wire/")){val o=readWire(t.get(n)!!).objectFields();if(o.string("state")=="sending"){
+        tx(r){t->
+            t.remove("in-flight");t.put("refresh-epoch",Math.addExact(long(t,"refresh-epoch"),1).toString())
+            for(n in t.names("wire/")){val o=retainedWire(t,r,n).objectFields();if(o.string("state")=="sending"){
             val next=if(o.long("attempts")<5)"ready"else"stopped"
             t.put(n,ExactJson.encode(JsonValue.Obj(o+ ("state" to ExactJson.text(next)))))
         }}}
     }
     /** Durable conflicts are inspectable; reconciliation is a NEW explicit intent, never retry. */
-    fun retained(r:Resource):List<JsonValue> = tx(r){t->t.names("wire/").map{readWire(t.get(it)!!)}}
+    fun retained(r:Resource):List<JsonValue> = tx(r){t->t.names("wire/").map{retainedWire(t,r,it)}}
 }

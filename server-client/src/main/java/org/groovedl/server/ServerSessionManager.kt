@@ -259,9 +259,16 @@ class ServerSessionManager(
         return object:ResourceAccess {
             override val partition=c.identity.partition
             override fun check() { check(t);synchronized(stateLock){if(phase!=AuthPhase.AUTHENTICATED||active!==c)throw StaleSession()} }
-            override fun commit(block:()->Unit) {
-                check()
-                synchronized(stateLock){checkEpoch(t.epoch);if(active!==c)throw StaleSession();block()}
+            override fun commit(block:()->Unit) = commit({},block)
+            override fun commit(afterWait:()->Unit, block:()->Unit) {
+                check();afterWait() // No manager/vault lock while waiting on B or recovery evidence.
+                vault.withRevision(t.revision) {
+                    synchronized(stateLock) {
+                        checkEpoch(t.epoch)
+                        if(phase!=AuthPhase.AUTHENTICATED||active!==c)throw StaleSession()
+                        block() // Shared backing-file revision lock covers the actual native commit.
+                    }
+                }
             }
             override fun freeze() { synchronized(stateLock){if(epoch==t.epoch){epoch++;active=null;phase=AuthPhase.FROZEN}} }
             override fun rateLimited(seconds:Long) {
@@ -275,10 +282,9 @@ class ServerSessionManager(
                         "X-GrooveDL-Deployment" to partition.deployment,"X-GrooveDL-Generation" to partition.generation)+
                         (if(body!=null)mapOf("Content-Type" to "application/json")else emptyMap())
                     val result=transport.execute(ServerRequest(partition.origin,method,path,headers,body,20971520))
-                    check()
-                    // Freeze first, even when the error body is malformed or storage disable pauses.
-                    if(result.status==401){handle(t,ServerFailure(401,"unauthorized"));throw ServerFailure(401,"unauthorized")}
-                    return result
+                    // A 401 must reach the epoch freeze before ANY durable read/lock wait.
+                    if(result.status==401){checkEpoch(t.epoch);handle(t,ServerFailure(401,"unauthorized"));throw ServerFailure(401,"unauthorized")}
+                    check();return result
                 }catch(e:Exception){if(e is ServerFailure&&e.status==401)throw e;checkEpoch(t.epoch);throw e}
             }
         }

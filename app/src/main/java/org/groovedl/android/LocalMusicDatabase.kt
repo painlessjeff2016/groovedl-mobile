@@ -198,6 +198,10 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
     private fun record(cursor:android.database.Cursor)=LocalRecord(cursor.getString(0),cursor.getString(1),cursor.getString(2),cursor.getLong(3),cursor.getString(4),cursor.getInt(5)!=0)
     private fun find(db:SQLiteDatabase,scope:String,collection:String,id:String):LocalRecord?=db.rawQuery("SELECT scope,collection,id,revision,payload,deleted FROM records WHERE scope=? AND collection=? AND id=?",arrayOf(scope,collection,id)).use {if(it.moveToFirst())record(it)else null}
     fun get(scope:String,collection:String,id:String):LocalRecord?=synchronized(lock){find(helper.readableDatabase,scope,collection,id)?.takeUnless{it.deleted}}
+    /** Ownership/revision checks need current tombstones too; ordinary UI get remains active-only. */
+    fun currentSnapshot(scope:String,collection:String,id:String):Pair<LocalRecord,List<LocalEntry>>?=transaction {db->
+        find(db,scope,collection,id)?.let{it to entries(db,scope,collection,id)}
+    }
     fun snapshot(scope:String,collection:String,id:String):Pair<LocalRecord,List<LocalEntry>>?=transaction {db->find(db,scope,collection,id)?.takeUnless{it.deleted}?.let{it to entries(db,scope,collection,id)}}
     fun records(scope:String,collection:String):List<LocalRecord> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT scope,collection,id,revision,payload,deleted FROM records WHERE scope=? AND collection=? AND deleted=0 ORDER BY rowid DESC",arrayOf(scope,collection)).use {c->buildList {while(c.moveToNext())add(record(c))}}}
     fun playlistRows(scope:String):List<Row> = transaction {db->

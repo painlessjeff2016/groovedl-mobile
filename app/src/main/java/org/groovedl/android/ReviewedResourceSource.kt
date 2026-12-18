@@ -18,7 +18,7 @@ class ReviewedResourceSource private constructor(private val db:LocalMusicDataba
         if(!confirmed||projection.sourceOperation!=snapshot.id||db.partitionKey(scope)!=engine.partition||projection.sourceRevision!=snapshot.record.revision)throw UserError("Review this exact source revision first.")
         if(snapshot.record.collection=="library" && resource!=Resource.FAVOURITES || snapshot.record.collection=="playlist" && resource!=Resource.LIBRARY)throw UserError("Resource does not match the reviewed source.")
         if(snapshot.record.collection=="playlist") {
-            if(projection.kind!="playlist"||projection.deleted!=snapshot.record.deleted)throw UserError("Playlist intent differs from the reviewed snapshot.")
+            if(projection.key!=snapshot.record.id||projection.kind!="playlist"||projection.deleted!=snapshot.record.deleted)throw UserError("Playlist intent differs from the reviewed snapshot.")
             if(!projection.deleted) {
                 val tracks=((projection.metadata as? JsonValue.Obj)?.fields?.get("tracks") as? JsonValue.Arr)?.items?:throw UserError("Playlist occurrences are required.")
                 val ids=tracks.map{((it as? JsonValue.Obj)?.fields?.get("id") as? JsonValue.Str)?.value}
@@ -28,7 +28,7 @@ class ReviewedResourceSource private constructor(private val db:LocalMusicDataba
         engine.prepare(resource,projection){
             val current=db.outbox(scope).singleOrNull{it.id==snapshot.id}
             current==snapshot && db.outboxEntries(scope,snapshot.id)==entries &&
-                db.get(scope,snapshot.record.collection,snapshot.record.id)==snapshot.record
+                db.currentSnapshot(scope,snapshot.record.collection,snapshot.record.id)==(snapshot.record to entries)
         }
     }
 }

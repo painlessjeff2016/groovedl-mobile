@@ -11,6 +11,8 @@ import java.util.concurrent.ConcurrentHashMap
 /** Keys are internal names. Payloads are exact UTF-8 JSON, never credential material. */
 interface ResourceTransaction {
     val partitionVersion:Long
+    /** Another namespace in the SAME native transaction and writer snapshot. */
+    fun at(partition:PartitionKey,resource:Resource):ResourceTransaction
     fun get(key:String):String?
     fun put(key:String,value:String)
     fun remove(key:String)
@@ -26,7 +28,7 @@ internal fun partitionId(p:PartitionKey):String {
 }
 /** Separate additive C database; never opens/migrates installed B/provider/playback storage. */
 class SQLiteResourceStorage(context:Context,private val boundary:(String)->Unit={}):ResourceStorage,AutoCloseable {
-    companion object {private val locks=ConcurrentHashMap<String,Any>();fun file(c:Context)=File(c.noBackupFilesDir,"resource-transport-v1.sqlite")}
+    companion object {private val locks=ConcurrentHashMap<String,Any>();private val active=ThreadLocal.withInitial{mutableSetOf<String>()};fun file(c:Context)=File(c.noBackupFilesDir,"resource-transport-v1.sqlite")}
     private val path=file(context).absolutePath
     private val lock=locks.getOrPut(path){Any()}
     private val helper=object:SQLiteOpenHelper(context,path,null,1,android.database.DatabaseErrorHandler{throw StorageFailure()}) {
@@ -35,19 +37,25 @@ class SQLiteResourceStorage(context:Context,private val boundary:(String)->Unit=
         override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int){throw StorageFailure()}
     }.apply{setWriteAheadLoggingEnabled(true)}
     override fun <T> transaction(partition:PartitionKey,resource:Resource,finalCommit:((()->Unit)->Unit),work:(ResourceTransaction)->T):T=synchronized(lock) {
-        val db=helper.writableDatabase;val scope=partitionId(partition);val r=resource.path
+        val entered=active.get()
+        if(!entered.add(path))throw StorageFailure() // Use ResourceTransaction.at, not nested native transactions.
+        try {
+        val db=helper.writableDatabase
+        val versions=mutableMapOf<String,Long>();val dirty=mutableSetOf<String>()
+        fun version(scope:String)=versions.getOrPut(scope){db.rawQuery("SELECT revision FROM versions WHERE scope=?",arrayOf(scope)).use{if(it.moveToFirst())it.getLong(0)else 0L}}
         db.beginTransaction();var ended=false
         try {
-            val version=db.rawQuery("SELECT revision FROM versions WHERE scope=?",arrayOf(scope)).use{if(it.moveToFirst())it.getLong(0)else 0L}
-            var dirty=false
-            val tx=object:ResourceTransaction {
-                override val partitionVersion=version
+            fun view(p:PartitionKey,resource:Resource):ResourceTransaction {
+            val scope=partitionId(p);val r=resource.path;val initial=version(scope)
+            return object:ResourceTransaction {
+                override val partitionVersion=initial
+                override fun at(partition:PartitionKey,resource:Resource)=view(partition,resource)
                 override fun get(key:String):String? {
                     val out=ByteArrayOutputStream();var seen=false
                     db.rawQuery("SELECT payload FROM chunks WHERE scope=? AND resource=? AND name=? ORDER BY position",arrayOf(scope,r,key)).use{c->while(c.moveToNext()){seen=true;val chunk=c.getBlob(0);if(out.size()+chunk.size>32*1024*1024)throw StorageFailure();out.write(chunk)}}
                     return if(seen)try{Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(out.toByteArray())).toString()}catch(_:java.nio.charset.CharacterCodingException){throw StorageFailure()}else null
                 }
-                override fun remove(key:String){dirty=true;db.delete("chunks","scope=? AND resource=? AND name=?",arrayOf(scope,r,key))}
+                override fun remove(key:String){dirty.add(scope);db.delete("chunks","scope=? AND resource=? AND name=?",arrayOf(scope,r,key))}
                 override fun put(key:String,value:String){
                     val raw=value.toByteArray(Charsets.UTF_8);need(raw.size<=32*1024*1024);remove(key)
                     if(raw.isEmpty())db.execSQL("INSERT INTO chunks VALUES(?,?,?,?,?)",arrayOf(scope,r,key,0,raw))
@@ -55,12 +63,15 @@ class SQLiteResourceStorage(context:Context,private val boundary:(String)->Unit=
                 }
                 override fun names(prefix:String):List<String> = db.rawQuery("SELECT DISTINCT name FROM chunks WHERE scope=? AND resource=? AND substr(name,1,?)=? ORDER BY name",arrayOf(scope,r,prefix.length.toString(),prefix)).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
             }
+            }
+            val tx=view(partition,resource)
             boundary("opened");val result=work(tx);boundary("before-commit")
             finalCommit {
-                if(dirty)db.execSQL("INSERT OR REPLACE INTO versions VALUES(?,?)",arrayOf<Any>(scope,Math.addExact(version,1)))
+                for(scope in dirty)db.execSQL("INSERT OR REPLACE INTO versions VALUES(?,?)",arrayOf<Any>(scope,Math.addExact(version(scope),1)))
                 db.setTransactionSuccessful();db.endTransaction();ended=true}
             boundary("after-commit");result
         }finally{if(!ended)db.endTransaction()}
+        }finally{entered.remove(path)}
     }
     override fun close()=synchronized(lock){helper.close()}
 }

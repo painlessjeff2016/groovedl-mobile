@@ -5,6 +5,8 @@ interface ResourceAccess {
     val partition:PartitionKey
     fun check()
     fun commit(block:()->Unit)
+    /** Run potentially blocking source/evidence checks before entering the final shared fence. */
+    fun commit(afterWait:()->Unit, block:()->Unit) { afterWait();commit(block) }
     fun freeze()
     /** Managed access reuses A's durable per-origin cooldown. Injected transports may model delay locally. */
     fun rateLimited(seconds:Long) {}

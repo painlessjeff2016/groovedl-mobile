@@ -229,3 +229,94 @@ Local instrumented APK SHA-256 values (debug/test signers, not release artifacts
 Exact-commit GitHub CI and issue resubmission links are recorded on the existing
 server review issues after pushing. CI uses its own ephemeral signer, so these
 local artifact hashes are not CI artifact identities.
+
+## Independent review corrections C1–C5 (after 087be0f)
+
+Review: server issue #1 comment 7855834289, with #4/#6 follow-up findings.
+The server remains pinned to 24ba789 / 0.4.5-draft. No D/E, production/live
+synchronization, provider or installed-user work is enabled.
+
+C1: each send claim and outcome advances a durable resource refresh epoch. Pull
+requests capture cursor, journal serial and refresh epoch; delayed pre-push or
+in-flight pages cannot clear a later acknowledgement's required refresh. An
+incremental has_more page marks pagination incomplete even after an earlier
+completed bootstrap. Durable in-flight claims block new admission. Bootstrap,
+refresh and stage-promotion checks now run inside the actual prepare, batch and
+claim writer transactions across every resource, not only earlier read calls.
+Push revisions still never advance pull cursors. Explicit interrupted recovery
+invalidates outstanding pull tickets before releasing sending claims.
+
+C2: B exposes a separate scope-bound current snapshot including tombstones and
+occurrences for ownership/revision checks. Ordinary UI get/snapshot remain
+active-only. The reviewed bridge can therefore prepare a current explicit
+SavedPlaylists.delete tombstone using its known remote base. It rejects foreign
+scope, unknown remote target and stale deletion after a newer local edit.
+Playlist wire keys must equal the reviewed local document UUID; C does not
+invent an alternate mapping. No B outbox evidence is deleted by acknowledgement.
+
+C3: ResourceTransaction.at addresses another partition/resource under the SAME
+native SQLite writer snapshot. Dirty partition versions are updated once each
+at the same commit. Generation begin, archived restart, review and promotion
+use this boundary for old/new namespaces. Recursive native C-store transaction
+calls fail closed; callers use at() instead. Every retained remote is bounded-
+parsed through RemoteRecord/resource/metadata/privacy validation and checked
+against its storage key, just like a new response. Original malformed/sensitive
+bytes are retained while review/promotion stops. Retained wire validation is
+shared by engine and recovery. Local evidence is detached once per snapshot;
+that same validated value is hashed and returned. A final comparison validates
+current evidence after waits; promotion rebuilds the coherent snapshot and
+checks old version, fresh version, stage, digest and evidence together. Aborted
+or changed snapshots cannot be promoted using an older review.
+
+C4: applied acknowledgements require revision > sent base; unchanged requires
+positive revision >= sent base. MAX is checked by comparison, never base+1
+arithmetic. Full batch validation still precedes any acknowledgement. A frozen
+base must have the mutation's key, kind and revision. Retained intent operation,
+source operation, source revision, key/kind/deleted/metadata and durable source
+mapping are validated before send or projection. Malformed restored mappings
+never transmit and are not automatically repaired or discarded.
+
+C5: CredentialVault.withRevision holds the backing-store lock from exact enabled
+revision verification through the final native commit. AtomicCredentialVault
+uses its existing DurableBlob serialization; Android's implementation includes
+the shared process mutex AND cross-process file lock. Unsupported vaults fail
+closed instead of claiming the guarantee. Potentially blocking source/evidence
+checks execute BEFORE entering that fence; after the waits the lock is acquired,
+revision rechecked, then the per-manager epoch/active-session lock covers commit.
+No path holds a manager state lock while waiting on B/evidence or acquiring the
+vault lock. Other managers' disable/login/CAS operations cannot cross this
+linearization point. A current 401 reaches its in-memory epoch freeze before any
+post-response vault read or durable-disable wait. Accepted cooldown, password
+replay and startup-activation policies remain unchanged.
+
+New JVM regressions exercise delayed empty/nonempty pre-push pages, incomplete
+pagination, final admission/claim changes, active push/pull/prepare interleaving,
+relative acknowledgement boundaries including MAX, invalid final result with no
+partial ack, restored base/intent/source mismatches, both old/new malformed or
+sensitive baselines, evidence read/mutation races, old-version/stage-abort races,
+and two managers disabling/switching during prepare/page/ack/promotion final
+waits. They also verify revocation serialization after an already-entered commit
+and immediate 401 freeze while another holder owns the shared vault lock.
+
+New native cases cover actual B playlist deletion/ack/reopen and stale/foreign/
+wrong-key rejection; coherent old/new namespace rollback/commit and versioning;
+delayed pre-push pull rejection after reopen; retained sensitive/malformed
+recovery values; and a real PrivateAtomicBlob/Keystore-backed revision lock held
+through an actual SQLite commit. Physical-device hardware and physical power
+loss are still outside the evidence, and C remains pending independent review.
+
+Correction validation supersedes the implementation-run counts above: **199 JVM
+tests** (96 app + 103 foundation), zero failures/errors/skips; five Python tests;
+both lint tasks and all debug/instrumentation builds passed. On the disposable
+emulator, 63 app tests and ten foundation/storage tests passed, followed by four
+playback restart stages and B/C fresh-process verifiers: **79 successful native
+executions**. Both seeds were actually force-stopped after their durable marker;
+terminated seeds are excluded from the count. The new 401/shared-vault-lock and
+multi-manager final-check races passed without weakening any A tests. No test
+failed during this correction validation.
+
+Local correction test artifact SHA-256 values (not CI/release signer identities):
+
+- `app/build/outputs/apk/debug/app-debug.apk`: `6d7c003c1590b4a87bc3b3bdd2486a1575f94771991d4cd4bb4d34f14db74455`
+- `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`: `cd1dca4b5f5bf0d3fe636050a485a76d04c959d68126121ce7d2be23582d7b17`
+- `server-client/build/outputs/apk/androidTest/debug/server-client-debug-androidTest.apk`: `45cf0e154814d913cfe7948033609d448fd707e8a16e02696fd2b6bf64f75967`
