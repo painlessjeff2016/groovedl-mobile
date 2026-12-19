@@ -61,8 +61,8 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
         }
         return bootstrapComplete()
     }
-    /** reviewedSource is checked before AND after storage waits. It must not return live-row projections. */
-    fun prepare(r:Resource,intent:ApprovedResourceIntent,reviewedSource:()->Boolean) {
+    /** Hold the source owner through storage/vault waits AND native commit, not just validation. */
+    fun prepare(r:Resource,intent:ApprovedResourceIntent,source:ReviewedSource) = source.withLease { reviewedSource ->
         uuid4(intent.operation);uuid4(intent.sourceOperation);need(intent.sourceRevision>0);need(reviewedSource());need(bootstrapComplete())
         tx(r,{need(reviewedSource())}){t->
             requireResourceAdmission(t,p);need(reviewedSource())
@@ -96,7 +96,7 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
     }
     /** An explicit NEW reviewed edit after conflict; no retry-time merging or implicit rebase. */
     fun reconcile(r:Resource,previousOperation:String,newIntent:ApprovedResourceIntent,reviewedRemote:JsonValue,
-                  confirmed:Boolean,reviewedSource:()->Boolean) {
+                  confirmed:Boolean,source:ReviewedSource) = source.withLease { reviewedSource ->
         need(confirmed&&reviewedSource());need(bootstrapComplete())
         uuid4(newIntent.operation);uuid4(newIntent.sourceOperation);need(newIntent.sourceRevision>0)
         tx(r,{need(reviewedSource())}){t->

@@ -133,4 +133,91 @@ class PhaseCSourceTest {
             db.close()
         }finally{c.dispose()}
     }
+    @Test fun sourceLeaseHoldsCurrentBRevisionThroughUnchangedVaultWaitAndNativeCommit() {
+        val c=MusicFixtureContext(InstrumentationRegistry.getInstrumentation().targetContext)
+        val blob=PrivateAtomicBlob(java.io.File(c.noBackupFilesDir,"evidence-vault"))
+        val vault=AtomicCredentialVault(blob,object:CredentialCipher {
+            override fun seal(plaintext:ByteArray):ByteArray=throw AssertionError("No credentials in source fixture")
+            override fun open(ciphertext:ByteArray):ByteArray=throw AssertionError("No credentials in source fixture")
+        })
+        val pool=java.util.concurrent.Executors.newFixedThreadPool(3)
+        val checked=java.util.concurrent.CountDownLatch(1);val resume=java.util.concurrent.CountDownLatch(1)
+        val held=java.util.concurrent.CountDownLatch(1);val release=java.util.concurrent.CountDownLatch(1)
+        val editing=java.util.concurrent.CountDownLatch(1);val order=java.util.Collections.synchronizedList(mutableListOf<String>())
+        try {
+            val db=LocalMusicDatabase(c);val scope=db.partition(p)
+            db.saveLibrary(scope,"favorites",listOf(Row("track","native:1","Reviewed")))
+            val original=db.outbox(scope).single();val source=ReviewedResourceSource.review(db,scope,original.id)
+            // A second actual helper/owner, not a test-only map.
+            val writerDb=LocalMusicDatabase(c)
+            // Synthetic enabled header only: final fencing never decrypts or transmits credentials.
+            val header=ExactJson.obj("version" to JsonValue.Num("1"),"revision" to JsonValue.Num("1"),"enabled" to JsonValue.Bool(true),
+                "owners" to JsonValue.Arr(listOf(ExactJson.obj("origin" to JsonValue.Str(p.origin.value),"deployment" to JsonValue.Str(p.deployment),"account" to JsonValue.Str(p.account),"generation" to JsonValue.Str(p.generation)))),
+                "cooldowns" to ExactJson.obj(),"last_operation" to JsonValue.Null,"sealed" to JsonValue.Str("AA=="))
+            blob.locked{blob.replace(ExactJson.encode(header).toByteArray())}
+            var armed=false;var commits=0
+            val access=object:ResourceAccess by Access(p) {
+                override fun commit(afterWait:()->Unit,block:()->Unit) {
+                    afterWait()
+                    // First commit checks bootstrap; second is the actual prepare transaction.
+                    val pause=armed && ++commits==2
+                    if(pause){checked.countDown();check(resume.await(10,java.util.concurrent.TimeUnit.SECONDS))}
+                    vault.withRevision(1){block();if(pause)order.add("C commit")}
+                }
+            }
+            val intent=ApprovedResourceIntent(uuid(),original.record.revision,"tido:1","track",false,ExactJson.obj("title" to JsonValue.Str("Reviewed")),original.id)
+            SQLiteResourceStorage(c).use{store->
+                val engine=ResourceEngine(access,store,caps);engine.bootstrap(4);armed=true
+                val prepared=pool.submit{source.prepare(engine,Resource.FAVOURITES,intent,true)}
+                assertTrue(checked.await(10,java.util.concurrent.TimeUnit.SECONDS))
+                val holder=pool.submit{vault.withRevision(1){held.countDown();check(release.await(10,java.util.concurrent.TimeUnit.SECONDS))}}
+                assertTrue(held.await(10,java.util.concurrent.TimeUnit.SECONDS));resume.countDown()
+                val edit=pool.submit{editing.countDown();writerDb.saveLibrary(scope,"favorites",listOf(Row("track","native:2","Newer")));order.add("B commit")}
+                assertTrue(editing.await(10,java.util.concurrent.TimeUnit.SECONDS))
+                try{edit.get(150,java.util.concurrent.TimeUnit.MILLISECONDS);fail("B edit crossed source lease")}catch(_:java.util.concurrent.TimeoutException){}
+                assertFalse(prepared.isDone)
+                release.countDown();holder.get(10,java.util.concurrent.TimeUnit.SECONDS);prepared.get(10,java.util.concurrent.TimeUnit.SECONDS);edit.get(10,java.util.concurrent.TimeUnit.SECONDS)
+                assertEquals(listOf("C commit","B commit"),order.toList());assertEquals(1L,vault.header().revision)
+                val retained=engine.retained(Resource.FAVOURITES).map{ExactJson.encode(it)}
+                try{source.prepare(engine,Resource.FAVOURITES,intent,true);fail()}catch(_:ProtocolFailure){}
+                assertEquals(retained,engine.retained(Resource.FAVOURITES).map{ExactJson.encode(it)})
+            }
+            writerDb.close();db.close()
+            val reopened=LocalMusicDatabase(c)
+            assertEquals(listOf("Reviewed","Newer"),reopened.outbox(scope).map{Row.storageSaved(reopened.outboxEntries(scope,it.id).single().payload).title})
+            assertEquals(original,reopened.outbox(scope).first());assertEquals("Newer",reopened.library(scope,"favorites").single().title)
+            SQLiteResourceStorage(c).use{store->
+                val retained=ResourceEngine(Access(p),store,caps).retained(Resource.FAVOURITES).single() as JsonValue.Obj
+                assertEquals(original.id,((retained.fields.getValue("intent") as JsonValue.Obj).fields.getValue("source_operation") as JsonValue.Str).value)
+                assertEquals("ready",(retained.fields.getValue("state") as JsonValue.Str).value)
+            }
+            reopened.close()
+        }finally{
+            release.countDown();resume.countDown();pool.shutdownNow()
+            c.dispose()
+        }
+    }
+    @Test fun sourceLeaseExcludesIndependentSQLiteWriterAndRejectsReentrantLocalEdits() {
+        val c=MusicFixtureContext(InstrumentationRegistry.getInstrumentation().targetContext)
+        val pool=java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val db=LocalMusicDatabase(c);val scope=db.partition(p);db.saveLibrary(scope,"favorites",listOf(Row("track","native:1","Reviewed")))
+            val op=db.outbox(scope).single();val entered=java.util.concurrent.CountDownLatch(1)
+            var external:java.util.concurrent.Future<*>?=null
+            db.withReviewedSource(scope,op.id){_,_,_->
+                try{db.saveLibrary(scope,"favorites",emptyList());fail()}catch(_:UserError){}
+                external=pool.submit {
+                    android.database.sqlite.SQLiteDatabase.openDatabase(LocalMusicDatabase.file(c).path,null,android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use{sql->
+                        entered.countDown();sql.beginTransaction()
+                        try{sql.execSQL("INSERT INTO meta VALUES('synthetic-independent-writer','committed')");sql.setTransactionSuccessful()}finally{sql.endTransaction()}
+                    }
+                }
+                assertTrue(entered.await(10,java.util.concurrent.TimeUnit.SECONDS))
+                try{external!!.get(150,java.util.concurrent.TimeUnit.MILLISECONDS);fail("Independent SQLite writer crossed B lease")}catch(_:java.util.concurrent.TimeoutException){}
+            }
+            external!!.get(10,java.util.concurrent.TimeUnit.SECONDS)
+            assertEquals(listOf(op),db.outbox(scope));assertEquals("Reviewed",db.library(scope,"favorites").single().title);db.close()
+        }finally{pool.shutdownNow();c.dispose()}
+    }
+
 }

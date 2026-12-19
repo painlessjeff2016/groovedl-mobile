@@ -52,3 +52,14 @@ internal fun applied(sent:ByteArray,status:String="applied",revision:Long=7):Jso
     val a=array(ExactJson.parse(sent).objectFields().required("changes"))
     return ExactJson.obj("results" to JsonValue.Arr(a.map{ExactJson.obj("key" to it.objectFields().required("key"),"status" to ExactJson.text(status),"revision" to jlong(revision))}))
 }
+
+// Synthetic single-thread source assertions; never a production no-lease overload.
+internal fun testSource(read:()->Boolean)=object:ReviewedSource {
+    override fun <T> withLease(block:(()->Boolean)->T):T=block(read)
+}
+internal fun ResourceEngine.prepare(r:Resource,intent:ApprovedResourceIntent,read:()->Boolean)=prepare(r,intent,testSource(read))
+internal fun ResourceEngine.reconcile(r:Resource,old:String,intent:ApprovedResourceIntent,remote:JsonValue,confirmed:Boolean,read:()->Boolean)=reconcile(r,old,intent,remote,confirmed,testSource(read))
+// Deliberately broken owner for existing defensive/fault-injection tests only.
+internal fun faultEvidence(read:()->JsonValue)=object:RecoveryEvidence {
+    override fun <T> withLease(block:(()->JsonValue)->T):T=block(read)
+}

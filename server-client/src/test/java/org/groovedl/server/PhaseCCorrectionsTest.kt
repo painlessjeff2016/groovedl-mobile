@@ -101,7 +101,7 @@ class PhaseCCorrectionsTest {
         val before=FakeResourceAccess();val oldEngine=engine(before,s)
         before.handler={r,_,_->resourceResponse(page(if(r==Resource.FAVOURITES)listOf(fav(rev=15))else emptyList()))};oldEngine.bootstrap(4)
         val next=FakeResourceAccess(fresh);next.handler={r,_,_->resourceResponse(page(if(r==Resource.FAVOURITES)listOf(fav(rev=1))else emptyList()),fresh)}
-        val g=GenerationRecovery(partitionA,next,s,resourceCaps,local);g.begin(true);g.bootstrap(4);return Triple(g,next,s)
+        val g=GenerationRecovery(partitionA,next,s,resourceCaps,faultEvidence(local));g.begin(true);g.bootstrap(4);return Triple(g,next,s)
     }
     @Test fun retainedOldAndNewRemoteValuesAreValidatedBeforeAnyRecoveryProjection() {
         for(scope in listOf(partitionA,fresh))for(kind in listOf("sensitive","missing","wrong-key","wrong-kind","bad-revision","null-metadata")) {

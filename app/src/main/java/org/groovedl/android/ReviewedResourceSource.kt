@@ -4,13 +4,16 @@ import org.groovedl.server.*
 
 /** Explicit reviewed B snapshot. No catalogue guessing, provider requests or account adoption. */
 class ReviewedResourceSource private constructor(private val db:LocalMusicDatabase,private val scope:String,
-    private val snapshot:PendingEdit,private val entries:List<LocalEntry>) {
+    private val snapshot:PendingEdit,private val entries:List<LocalEntry>):ReviewedSource {
     companion object {
         fun review(db:LocalMusicDatabase,scope:String,operation:String):ReviewedResourceSource {
             if(scope==LocalMusicDatabase.UNOWNED)throw UserError("Unowned data requires explicit adoption first.")
             val op=db.outbox(scope).singleOrNull{it.id==operation}?:throw UserError("Owned source operation not found.")
             if(op.record.collection !in setOf("library","playlist") || op.record.collection=="library"&&op.record.id!="favorites")throw UserError("This source is outside Phase C.")
-            return ReviewedResourceSource(db,scope,op,db.outboxEntries(scope,operation))
+            return db.withReviewedSource(scope,operation){current,entries,_->
+                if(current!=op)throw UserError("Source changed; review again.")
+                ReviewedResourceSource(db,scope,op,entries)
+            }
         }
     }
     /** Projection is provided only after separate explicit review; C never invents provider identities. */
@@ -25,10 +28,9 @@ class ReviewedResourceSource private constructor(private val db:LocalMusicDataba
                 if(ids!=entries.map{it.id})throw UserError("Preserve all reviewed occurrence identities and their order.")
             }
         }
-        engine.prepare(resource,projection){
-            val current=db.outbox(scope).singleOrNull{it.id==snapshot.id}
-            current==snapshot && db.outboxEntries(scope,snapshot.id)==entries &&
-                db.currentSnapshot(scope,snapshot.record.collection,snapshot.record.id)==(snapshot.record to entries)
-        }
+        engine.prepare(resource,projection,this)
+    }
+    override fun <T> withLease(block:(()->Boolean)->T):T = db.withReviewedSource(scope,snapshot.id){current,occurrences,record->
+        block{current==snapshot && occurrences==entries && record==(snapshot.record to entries)}
     }
 }

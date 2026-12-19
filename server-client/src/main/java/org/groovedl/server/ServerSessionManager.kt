@@ -261,7 +261,7 @@ class ServerSessionManager(
             override fun check() { check(t);synchronized(stateLock){if(phase!=AuthPhase.AUTHENTICATED||active!==c)throw StaleSession()} }
             override fun commit(block:()->Unit) = commit({},block)
             override fun commit(afterWait:()->Unit, block:()->Unit) {
-                check();afterWait() // No manager/vault lock while waiting on B or recovery evidence.
+                check();afterWait() // Caller holds the local owner lease through block; no manager/vault lock during reads.
                 vault.withRevision(t.revision) {
                     synchronized(stateLock) {
                         checkEpoch(t.epoch)

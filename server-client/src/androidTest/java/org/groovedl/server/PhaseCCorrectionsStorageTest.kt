@@ -107,4 +107,55 @@ class PhaseCCorrectionsStorageTest {
             assertFalse(a.header().enabled)
         }finally{resume.countDown();pool.shutdownNow();keys.deleteEntry(alias);c.noBackupFilesDir.deleteRecursively()}
     }
+    @Test fun recoveryEvidenceLeaseSpansUnchangedFileVaultWaitNativeCommitAndReopen() {
+        for(operation in listOf("review","promotion")) {
+            val c=context();val alias="groovedl.server.recovery-evidence."+UUID.randomUUID()
+            val vault=AtomicCredentialVault(PrivateAtomicBlob(File(c.noBackupFilesDir,"evidence-vault")),AndroidCredentialCipher(alias))
+            val local=OwnedRecoveryEvidence(ExactJson.text("L1"));val pool=Executors.newFixedThreadPool(3)
+            val checked=CountDownLatch(1);val resume=CountDownLatch(1);val held=CountDownLatch(1);val release=CountDownLatch(1);val editing=CountDownLatch(1)
+            val order=java.util.Collections.synchronizedList(mutableListOf<String>())
+            try {
+                assertTrue(vault.save(0,ServerCredential(ServerIdentity(fresh,"fixture-device"),BearerToken.parse("a".repeat(64)))))
+                var armed=false
+                val access=object:ResourceAccess by Access(fresh) {
+                    override fun commit(afterWait:()->Unit,block:()->Unit) {
+                        afterWait();val pause=armed
+                        if(pause){checked.countDown();check(resume.await(10,TimeUnit.SECONDS))}
+                        vault.withRevision(1){block();if(pause)order.add("C commit")}
+                    }
+                }
+                var expectedOld:Map<String,String> = emptyMap()
+                fun retained(s:ResourceStorage)=s.transaction(p,Resource.FAVOURITES,{it()}){t->t.names("").associateWith{t.get(it)!!}}
+                SQLiteResourceStorage(c).use{s->
+                    val old=ResourceEngine(Access(p),s,caps);old.bootstrap(4)
+                    old.prepare(Resource.FAVOURITES,ApprovedResourceIntent(UUID.randomUUID().toString(),1,"track:one","track",false,ExactJson.obj("title" to ExactJson.text("Pending")))){true}
+                    val g=GenerationRecovery(p,access,s,caps,local);g.begin(true);g.bootstrap(4);val review=g.review()
+                    expectedOld=retained(s);armed=true
+                    val committed=pool.submit {
+                        if(operation=="promotion")g.approve(review,true)else assertEquals(review.digest,g.review().digest)
+                    }
+                    assertTrue(checked.await(10,TimeUnit.SECONDS))
+                    val holder=pool.submit{vault.withRevision(1){held.countDown();check(release.await(10,TimeUnit.SECONDS))}}
+                    assertTrue(held.await(10,TimeUnit.SECONDS));resume.countDown()
+                    val edit=pool.submit{editing.countDown();local.replace(ExactJson.text("L2"));order.add("local edit")}
+                    assertTrue(editing.await(10,TimeUnit.SECONDS))
+                    try{edit.get(150,TimeUnit.MILLISECONDS);fail("Evidence edit crossed $operation lease")}catch(_:java.util.concurrent.TimeoutException){}
+                    assertFalse(committed.isDone)
+                    release.countDown();holder.get(10,TimeUnit.SECONDS);committed.get(10,TimeUnit.SECONDS);edit.get(10,TimeUnit.SECONDS);armed=false
+                    assertEquals(listOf("C commit","local edit"),order.toList());assertEquals("L1",review.evidence.string())
+                    if(operation=="review") {
+                        try{g.approve(review,true);fail("Stale evidence approval")}catch(_:ProtocolFailure){}
+                        s.transaction(fresh,Resource.LIBRARY,{it()}){assertNull(it.get("stage-promoted"))}
+                        g.approve(g.review(),true)
+                    }
+                }
+                SQLiteResourceStorage(c).use{s->
+                    assertEquals(expectedOld,retained(s));assertTrue(expectedOld.keys.any{it.startsWith("wire/")})
+                    s.transaction(fresh,Resource.LIBRARY,{it()}){t->assertEquals(t.get("stage-id"),t.get("stage-promoted"));assertNotNull(t.get("review-digest"));assertTrue(t.names("wire/").isEmpty())}
+                }
+                assertEquals(1L,vault.header().revision);assertTrue(vault.header().enabled)
+            }finally{release.countDown();resume.countDown();pool.shutdownNow();KeyStore.getInstance("AndroidKeyStore").apply{load(null);deleteEntry(alias)};c.noBackupFilesDir.deleteRecursively()}
+        }
+    }
+
 }

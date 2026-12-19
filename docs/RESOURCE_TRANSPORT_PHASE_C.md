@@ -320,3 +320,96 @@ Local correction test artifact SHA-256 values (not CI/release signer identities)
 - `app/build/outputs/apk/debug/app-debug.apk`: `6d7c003c1590b4a87bc3b3bdd2486a1575f94771991d4cd4bb4d34f14db74455`
 - `app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk`: `cd1dca4b5f5bf0d3fe636050a485a76d04c959d68126121ce7d2be23582d7b17`
 - `server-client/build/outputs/apk/androidTest/debug/server-client-debug-androidTest.apk`: `45cf0e154814d913cfe7948033609d448fd707e8a16e02696fd2b6bf64f75967`
+
+## Remaining C2/C3 local-evidence lease (after 954a84d)
+
+Review: [server issue #1 comment 7863545330](https://github.com/painlessjeff2016/GrooveDL-Server/issues/1#issuecomment-7863545330).
+The final callback alone did not protect external local evidence while waiting
+for the unchanged vault revision lock. This follow-up preserves C1–C5 and adds
+owner serialization; it does not redefine approval as an immutable-snapshot-only
+operation.
+
+Production prepare/reconcile now require a `ReviewedSource` lease owner rather
+than a bare Boolean callback. The owner is acquired before any C transaction and
+held through the final native commit/rollback. `ReviewedResourceSource` takes a
+B SQLite writer transaction and the existing per-path shared-handle mutex,
+reads operation/occurrences/current tombstone coherently, and keeps that lease
+open until C returns. SQLite also excludes independent-connection/process
+writers. Final checks use detached B values protected by this still-held writer;
+they do not open another database transaction. Same-thread reentrant B edits
+inside the lease fail closed. Ordinary UI read/deletion behavior is unchanged.
+B remains read-only in this bridge: no B journal/outbox/ownership row is changed
+by preparation, acknowledgement, recovery review or promotion.
+
+Generation review/approval similarly require a `RecoveryEvidence` lease owner
+and acquire it before reading or opening C storage. Both the initial detached
+snapshot and final comparison occur within that lease, which stays held during
+vault contention and the C native commit. The default is the immutable Null
+owner, not a callback over unprotected data. `OwnedRecoveryEvidence` provides an
+explicit in-memory owner: inputs/reads are detached, replacements serialize
+behind leases, and reentrant edits/leases or escaped reader use are rejected.
+It is not an adapter for B or persistent evidence: any future persistent evidence
+adapter must implement the same lifetime with its own database writer lease,
+including exclusion of other processes. There is no production overload that
+silently wraps an arbitrary callback with a no-op lease. Existing synthetic
+single-thread/fault-injection callback helpers exist only in test source sets.
+
+Lock order is **local owner/B writer -> C writer -> credential backing-file lock
+-> manager state lock**. No C transaction acquires a new local owner, and no
+local reader acquires/reenters the non-reentrant vault lock. Source/evidence
+reads still run before vault acquisition, as required by C5, but their owner
+lease is already held and remains held through commit. Credential revocation
+and current-session 401 fencing are unchanged. These are synchronous local transactions; network calls are not made while
+holding the local evidence lease.
+
+New deterministic JVM regressions hold the same enabled vault revision after
+the final local read during prepare, reconcile, review and promotion. A local
+writer attempts an edit while the vault is held; it must wait, and the recorded
+order must be C commit followed by local edit. An edit that commits before lease
+acquisition instead rejects the stale approval, retaining exact pending/stage
+bytes and prior review evidence. Fresh explicit review succeeds. Additional
+checks cover caller-owned mutable values and reentrant edits.
+
+New native regressions repeat the actual B-source prepare race through a
+PrivateAtomicBlob file lock and SQLite commit using a second B helper, then
+reopen B/C and verify original/new outbox snapshots. Another test independently
+opens SQLite, proving writer exclusion beyond the B mutex. Recovery review and
+promotion repeat the same-revision race using the real Keystore-backed vault
+and native SQLite, preserve old pending bytes, reject a later stale approval,
+and verify successful fresh approval/promotion after reopen. No test needs
+personal data, production access or weakened storage durability.
+
+Follow-up validation: **203 JVM tests** (96 app + 107 foundation), no failures,
+errors or skips; five Python tests; both lint tasks, debug APK and instrumentation
+APK builds passed. The four new JVM methods exercise four same-revision race
+variants plus stale review, ownership and reader-lifetime cases. The three new
+native methods exercise B preparation/independent writer exclusion and both
+recovery review/promotion. All eleven native foundation/storage tests passed.
+B/C process-kill probes remain present and compile; this focused follow-up uses
+native close/reopen assertions rather than rerunning the prior force-stop probes.
+Physical-device hardware, physical power loss and full E acceptance remain open.
+
+The initial 65-test app suite run had one failure in the unchanged mini-player
+input-injection test (`FavouriteArtistsUiTest.tappingTheMiniPlayerArtistExpandsNowPlayingInsteadOfNavigating`,
+Now Playing visibility wait at line 88). All new source lease cases passed in
+that run. No UI behavior, assertion or timeout was changed. A second complete run repeated
+that failure and the previously documented intermittent Daily Mix empty-result
+failure. An isolated mini-player attempt captured a System UI ANR dialog
+covering the player. A later attempt was interrupted by emulator shutdown
+(exit 143); it is excluded from passing counts. After restarting the same
+non-wiped disposable AVD without an overlapping build, the entire unchanged
+65-test app suite passed. The native foundation/storage rerun also passed all
+11 tests: **76 successful native executions** in the final complete runs. The
+Daily Mix intermittent cause remains undiagnosed; its implementation/assertions
+were not modified. This is not a claim that every validation attempt passed.
+
+Final local test artifact SHA-256 values (not CI/release signer identities):
+
+- `app-debug.apk`: `0c104b76a42feb780a53a932ea96c23ebccd72d85a1395f7cc523b4484005281`
+- `app-debug-androidTest.apk`: `2fadf00cc590f3ea822c889947a066d40bcc165243fdd41408d1db5c039c8419`
+- `server-client-debug-androidTest.apk`: `fd5293728947e84e35c4a799993ddc2db7c9e272ce0e359d99dc1ec4ae36791d`
+
+Independent C acceptance remains pending. The production resource factory still
+throws unconditionally and live synchronization stays false. D/E, server
+changes, deployment, production/personal data access and merge/release actions
+remain outside this milestone.

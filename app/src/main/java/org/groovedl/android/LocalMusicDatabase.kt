@@ -29,6 +29,7 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
         private const val VALUE_LIMIT=512*1024
         private val durableTables=listOf("meta","partitions","records","entries","outbox","outbox_entries","sources","source_chunks","recovery","sqlite_sequence")
         private val locks=ConcurrentHashMap<String,Any>()
+        private val evidenceLeases=ThreadLocal.withInitial{mutableSetOf<String>()}
         private val handles=ConcurrentHashMap<String,MutableSet<SQLiteOpenHelper>>()
         fun file(context:Context)=File(context.noBackupFilesDir,"local-music-v1.sqlite")
         /** Explicit lifecycle shutdown; closes handles only, never changes any stored data. */
@@ -61,6 +62,7 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
         override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) { throw UserError("Unsupported local database version; no data removed.") }
     }.apply { setWriteAheadLoggingEnabled(true) }
     private fun <T> transaction(block:(SQLiteDatabase)->T):T = synchronized(lock) {
+        if(file(context).absolutePath in evidenceLeases.get())throw UserError("Cannot edit local evidence inside its review lease.")
         val db=helper.writableDatabase
         db.beginTransaction()
         try { val result=block(db);checkpoint("before-commit");db.setTransactionSuccessful();result }
@@ -277,6 +279,19 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
         if(find(db,partition,collection,id)!=null)throw UserError("Target already exists; explicit conflict review required")
         // Copy-on-review keeps the original unowned data recoverable. Never silently move or rebase.
         write(db,partition,collection,id,old.payload,entries(db,UNOWNED,collection,id))
+    }
+    /** B writer lease: shared handle mutex plus SQLite writer exclusion across processes.
+     * Reads are detached before entering C; no callback reacquires B or credential storage.
+     * The transaction stays open until C's native commit/rollback has finished.
+     */
+    internal fun <T> withReviewedSource(scope:String,operation:String,
+        block:(PendingEdit?,List<LocalEntry>,Pair<LocalRecord,List<LocalEntry>>?)->T):T=transaction {db->
+        val op=outbox(scope).singleOrNull{it.id==operation}
+        val occurrences=outboxEntries(scope,operation)
+        val current=op?.record?.let{r->find(db,scope,r.collection,r.id)?.let{it to entries(db,scope,r.collection,r.id)}}
+        val path=file(context).absolutePath
+        evidenceLeases.get().add(path)
+        try{block(op,occurrences,current)}finally{evidenceLeases.get().remove(path)}
     }
     fun outbox(scope:String):List<PendingEdit> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT id,scope,collection,document,revision,payload,deleted FROM outbox WHERE scope=? ORDER BY sequence",arrayOf(scope)).use {c->buildList{while(c.moveToNext())add(PendingEdit(c.getString(0),LocalRecord(c.getString(1),c.getString(2),c.getString(3),c.getLong(4),c.getString(5),c.getInt(6)!=0)))}}}
     fun outboxEntries(scope:String,operation:String):List<LocalEntry> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT e.id,e.payload FROM outbox_entries e JOIN outbox o ON o.id=e.operation WHERE o.scope=? AND o.id=? ORDER BY e.position",arrayOf(scope,operation)).use{c->buildList{while(c.moveToNext())add(LocalEntry(c.getString(0),c.getString(1)))}}}

@@ -52,7 +52,7 @@ class GenerationRecoveryTest {
     }
     @Test fun changedLocalEvidenceRequiresFreshExplicitReview() {
         val s=MemoryResources();val b=FakeResourceAccess(fresh);b.handler={_,_,_->resourceResponse(page(emptyList()),fresh)};var value=ExactJson.text("before") as JsonValue
-        val g=GenerationRecovery(partitionA,b,s,resourceCaps){value};g.begin(true);g.bootstrap(4);val review=g.review();value=ExactJson.text("after")
+        val g=GenerationRecovery(partitionA,b,s,resourceCaps,faultEvidence{value});g.begin(true);g.bootstrap(4);val review=g.review();value=ExactJson.text("after")
         rejected<ProtocolFailure>{g.approve(review,true)}
         g.approve(g.review(),true)
     }

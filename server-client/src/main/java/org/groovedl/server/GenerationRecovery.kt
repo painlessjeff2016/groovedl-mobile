@@ -8,14 +8,14 @@ class RecoveryReview internal constructor(internal val digest:String,internal va
     internal val stage:String,internal val evidence:JsonValue,val differences:List<RecoveryDifference>) {override fun toString()="[generation recovery review]"}
 /** All old/new resource namespaces share one writer snapshot. Promotion never reissues old intent. */
 class GenerationRecovery(private val old:PartitionKey,private val access:ResourceAccess,private val store:ResourceStorage,
-                         private val capabilities:Capabilities,private val localEvidence:()->JsonValue={JsonValue.Null}) {
+                         private val capabilities:Capabilities,private val localEvidence:RecoveryEvidence=EmptyRecoveryEvidence) {
     private val fresh=access.partition
     init {
         PartitionKey.parse(old.json());PartitionKey.parse(fresh.json())
         need(old.origin==fresh.origin&&old.deployment==fresh.deployment&&old.account==fresh.account&&old.generation!=fresh.generation)
     }
-    private fun evidence():JsonValue {
-        val value=ExactJson.parse(bytes(localEvidence()),1_000_000,4096)
+    private fun evidence(read:()->JsonValue):JsonValue {
+        val value=ExactJson.parse(bytes(read()),1_000_000,4096)
         need(!PortableMetadata.sensitive(value));return value
     }
     private fun <T> freshTx(finalCheck:()->Unit={},work:(ResourceTransaction)->T):T {
@@ -92,14 +92,14 @@ class GenerationRecovery(private val old:PartitionKey,private val access:Resourc
         }
         return RecoveryReview(digest.digest().joinToString(""){"%02x".format(it)},t.partitionVersion,oldVersion,stage,local,differences)
     }
-    fun review():RecoveryReview {
-        val local=evidence() // Only this immutable snapshot is hashed and returned.
-        return freshTx({need(StructuralJson.equal(evidence(),local))}){snapshot(it,local)}
+    fun review():RecoveryReview = localEvidence.withLease { read ->
+        val local=evidence(read) // Only this immutable snapshot is hashed and returned.
+        freshTx({need(StructuralJson.equal(evidence(read),local))}){snapshot(it,local)}
     }
     /** Rebuild and validate the same review under the old/new writer snapshot at promotion. */
-    fun approve(review:RecoveryReview,confirmed:Boolean) {
-        need(confirmed);val local=evidence()
-        freshTx({need(StructuralJson.equal(evidence(),local))}) {t->
+    fun approve(review:RecoveryReview,confirmed:Boolean) = localEvidence.withLease { read ->
+        need(confirmed);val local=evidence(read)
+        freshTx({need(StructuralJson.equal(evidence(read),local))}) {t->
             val current=snapshot(t,local)
             need(current.digest==review.digest&&current.version==review.version&&current.oldVersion==review.oldVersion&&
                 current.stage==review.stage&&StructuralJson.equal(current.evidence,review.evidence))
