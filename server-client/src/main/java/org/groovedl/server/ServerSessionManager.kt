@@ -275,12 +275,20 @@ class ServerSessionManager(
                 check();val failure=ServerFailure(429,"rate_limited",seconds)
                 handle(t,failure);throw failure
             }
-            override fun exchange(resource:Resource,path:String,method:String,body:ByteArray?):ServerResponse {
+            override fun exchangeD(route:PhaseDRoute,after:Long?,body:ByteArray?):ServerResponse {
+                need((route.method=="POST")== (body!=null));need(body==null||body.size<=route.limit)
+                need((route in setOf(PhaseDRoute.MAPPING_CHANGES,PhaseDRoute.HISTORY_CHANGES))==(after!=null))
+                if(after!=null)need(after>=0)
+                return request(route.path+(after?.let{"?after=$it"}?:""),route.method,body,route.accountAssertion)
+            }
+            override fun exchange(resource:Resource,path:String,method:String,body:ByteArray?):ServerResponse = request(path,method,body,false)
+            private fun request(path:String,method:String,body:ByteArray?,assertAccount:Boolean):ServerResponse {
                 check()
                 try {
                     val headers=mapOf("Accept" to "application/json","Authorization" to "Bearer "+c.token.value,
                         "X-GrooveDL-Deployment" to partition.deployment,"X-GrooveDL-Generation" to partition.generation)+
-                        (if(body!=null)mapOf("Content-Type" to "application/json")else emptyMap())
+                        (if(body!=null)mapOf("Content-Type" to "application/json")else emptyMap())+
+                        (if(assertAccount)mapOf("X-GrooveDL-Account" to partition.account)else emptyMap())
                     val result=transport.execute(ServerRequest(partition.origin,method,path,headers,body,20971520))
                     // A 401 must reach the epoch freeze before ANY durable read/lock wait.
                     if(result.status==401){checkEpoch(t.epoch);handle(t,ServerFailure(401,"unauthorized"));throw ServerFailure(401,"unauthorized")}

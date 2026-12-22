@@ -27,9 +27,10 @@ internal fun partitionId(p:PartitionKey):String {
     return MessageDigest.getInstance("SHA-256").digest(raw).joinToString(""){"%02x".format(it)}
 }
 /** Separate additive C database; never opens/migrates installed B/provider/playback storage. */
-class SQLiteResourceStorage(context:Context,private val boundary:(String)->Unit={}):ResourceStorage,AutoCloseable {
-    companion object {private val locks=ConcurrentHashMap<String,Any>();private val active=ThreadLocal.withInitial{mutableSetOf<String>()};fun file(c:Context)=File(c.noBackupFilesDir,"resource-transport-v1.sqlite")}
-    private val path=file(context).absolutePath
+class SQLiteResourceStorage private constructor(context:Context,location:File,private val boundary:(String)->Unit):ResourceStorage,AutoCloseable {
+    constructor(context:Context,boundary:(String)->Unit={}):this(context,file(context),boundary)
+    companion object {private val locks=ConcurrentHashMap<String,Any>();private val active=ThreadLocal.withInitial{mutableSetOf<String>()};fun file(c:Context)=File(c.noBackupFilesDir,"resource-transport-v1.sqlite");internal fun drafts(c:Context)=SQLiteResourceStorage(c,File(c.noBackupFilesDir,"portable-drafts-v1.sqlite"),{})}
+    private val path=location.absolutePath
     private val lock=locks.getOrPut(path){Any()}
     private val helper=object:SQLiteOpenHelper(context,path,null,1,android.database.DatabaseErrorHandler{throw StorageFailure()}) {
         override fun onConfigure(db:SQLiteDatabase){db.execSQL("PRAGMA synchronous=FULL");db.rawQuery("PRAGMA busy_timeout=10000",null).use{it.moveToFirst()}}

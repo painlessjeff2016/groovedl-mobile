@@ -64,7 +64,7 @@ object PortableMetadata {
             if(a.string("provider")=="tido" && a.string("kind")=="artist" && Regex("[A-Za-z0-9._:-]{1,240}").matches(id))id else null
         }else textLimit(o.required("genre"),Int.MAX_VALUE).trim(::rustWhitespace).map{if(it in 'A'..'Z')it.lowercaseChar()else it}.joinToString("")
     }catch(_:ProtocolFailure){null}
-    private fun supported(field:String,v:JsonValue):Boolean=try {
+    internal fun supportedRule(field:String,v:JsonValue):Boolean=try {
         val o=v.objectFields();val artist=field=="artist_rules"
         need(o.keys.all{it in if(artist)setOf("artist","display_name","action","weight")else setOf("genre","action","weight")})
         need(ruleId(field,v)!=null)
@@ -73,8 +73,8 @@ object PortableMetadata {
     }catch(_:ProtocolFailure){false}
     private fun rules(field:String,v:JsonValue,old:JsonValue?=null) {
         val a=array(v);need(a.size<=100);val ids=a.mapNotNull{ruleId(field,it)};need(ids.size==ids.toSet().size)
-        if(old==null)need(a.all{supported(field,it)})
-        else {val opaque=array(old).filter{!supported(field,it)};val next=a.filter{!supported(field,it)};need(opaque.size==next.size&&opaque.indices.all{StructuralJson.equal(opaque[it],next[it])})}
+        if(old==null)need(a.all{supportedRule(field,it)})
+        else {val opaque=array(old).filter{!supportedRule(field,it)};val next=a.filter{!supportedRule(field,it)};need(opaque.size==next.size&&opaque.indices.all{StructuralJson.equal(opaque[it],next[it])})}
     }
     private fun field(name:String,v:JsonValue,profile:Boolean) {
         if(profile)when(name){
@@ -149,16 +149,19 @@ class RemoteRecord(val key:String,val kind:String,val revision:Long,val deleted:
         }
     }
 }
-class WireMutation(val key:String,val kind:String,val baseRevision:Long,val deleted:Boolean,val metadata:JsonValue) {
+class WireMutation(val key:String,val kind:String,val baseRevision:Long,val deleted:Boolean,val metadata:JsonValue,val convertLegacy:Boolean=false) {
     override fun toString()="[wire mutation]"
-    fun json()=ExactJson.obj("key" to ExactJson.text(key),"kind" to ExactJson.text(kind),"base_revision" to jlong(baseRevision),"deleted" to jbool(deleted),"metadata" to metadata)
+    fun json():JsonValue {val f=ExactJson.obj("key" to ExactJson.text(key),"kind" to ExactJson.text(kind),"base_revision" to jlong(baseRevision),"deleted" to jbool(deleted),"metadata" to metadata);return if(convertLegacy)JsonValue.Obj(f.fields+("convert_legacy" to jbool(true)))else f}
     fun validate(r:Resource,base:RemoteRecord?) {
         r.identity(key,kind);need(baseRevision>=0 && baseRevision==(base?.revision?:0L))
         if(base!=null)need(!base.quarantined && base.key==key && base.kind==kind)
         if(deleted)need(base!=null)
-        r.metadata(key,kind,metadata,deleted,false,base?.takeUnless{it.deleted}?.metadata)
+        if(convertLegacy){
+            need(base!=null&&!base.deleted&&!deleted&&kind in setOf("profile","preferences")&&r in setOf(Resource.PROFILES,Resource.LIBRARY))
+            LegacyTasteConversion.validate(base!!.metadata,metadata,kind=="profile");r.metadata(key,kind,metadata,false,true)
+        }else r.metadata(key,kind,metadata,deleted,false,base?.takeUnless{it.deleted}?.metadata)
     }
-    companion object { fun parse(v:JsonValue):WireMutation {val o=v.objectFields();keys(o,"key","kind","base_revision","deleted","metadata");return WireMutation(o.string("key"),o.string("kind"),o.long("base_revision"),o.bool("deleted"),o.required("metadata"))} }
+    companion object { fun parse(v:JsonValue):WireMutation {val o=v.objectFields();need(o.keys==setOf("key","kind","base_revision","deleted","metadata")+(if("convert_legacy" in o)setOf("convert_legacy")else emptySet()));val conversion=o["convert_legacy"]?.boolean()?:false;return WireMutation(o.string("key"),o.string("kind"),o.long("base_revision"),o.bool("deleted"),o.required("metadata"),conversion)} }
 }
 class JournalPage(val changes:List<RemoteRecord>,val cursor:Long,val more:Boolean) {
     companion object {

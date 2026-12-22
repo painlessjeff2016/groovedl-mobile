@@ -1,0 +1,10 @@
+{
+  "server_commit": "24ba7894049c2684775121bd0989be40372f3b49",
+  "rust_tests": 45,
+  "source_capture_sha256": "7699877140cd42c8f318eac58d3cd98e3c20468f3c38b01ac6f7e68e0d3bf3a3",
+  "sha256": "cdf6490aaba467a136d3a6536653a1045cf2499d215a401c1a9a0001d0965ea4",
+  "records": 360,
+  "guarded": 73,
+  "dependency_lock_sha256": "d79d517f05b50f42767532cce0ceca99c3dd795c5c4d4d3b705c19d1f3f9d0e1",
+  "note": "Unmodified pinned Rust tests; local untracked build lock resolved offline and moved outside the read-only checkout after tests. Captures do not include request bodies; ordered/request binding is tested independently. Missing historical identity/no-store headers are synthesized only in codec tests."
+}

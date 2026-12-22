@@ -9,10 +9,11 @@ internal fun retainedWire(t:ResourceTransaction,r:Resource,name:String):JsonValu
     val value=ExactJson.parse(t.get(name)?:throw ResourceStopped(),3_100_000,4096)
     need(!PortableMetadata.sensitive(value))
     val row=value.objectFields();val intent=row.required("intent").objectFields()
-    keys(intent,"operation","source_operation","source_revision","key","kind","deleted","metadata")
+    need(intent.keys==setOf("operation","source_operation","source_revision","key","kind","deleted","metadata")+(if("convert_legacy" in intent)setOf("convert_legacy")else emptySet()))
     val operation=uuid4(intent.string("operation"));val source=uuid4(intent.string("source_operation"))
     need(name=="wire/$operation"&&ExactJson.int64(intent.required("source_revision"),true)>0)
     val mutation=WireMutation.parse(row.required("mutation"))
+    need(mutation.convertLegacy==(intent["convert_legacy"]?.boolean()?:false))
     need(mutation.key==intent.string("key")&&mutation.kind==intent.string("kind")&&mutation.deleted==intent.bool("deleted")&&StructuralJson.equal(mutation.metadata,intent.required("metadata")))
     need(t.get("source/$source/${mutation.key}")==operation)
     val base=row.required("base").let{if(it===JsonValue.Null)null else RemoteRecord.parse(r,it)}

@@ -293,6 +293,39 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
         evidenceLeases.get().add(path)
         try{block(op,occurrences,current)}finally{evidenceLeases.get().remove(path)}
     }
+    private fun partitionJson(p:PartitionKey)=ExactJson.obj("origin" to jsonText(p.origin.value),"deployment" to jsonText(p.deployment),"account" to jsonText(p.account),"generation" to jsonText(p.generation))
+    /** Durable ownership reservation BEFORE entering the other database. A crash leaves a resumable reservation. */
+    internal fun reserveHistorySource(scope:String,id:String,revision:Long,p:PartitionKey,event:ListeningEvent,confirmed:Boolean):LocalRecord=transaction {db->
+        if(!confirmed)throw UserError("Explicit history identity and ownership review required.")
+        if(scope!=UNOWNED&&partitionKey(scope)!=p)throw UserError("History belongs to another partition.")
+        val record=find(db,scope,"history",id)?.takeUnless{it.deleted}?:throw UserError("Retained qualified history not found.")
+        if(record.revision!=revision||event.id!=id)throw UserError("History changed; review again.")
+        val f=jsonObject(record.payload);val row=Row.storageSaved(ExactJson.encode(f.getValue("track")))
+        val duration=if(f.getValue("duration_ms")===JsonValue.Null)null else f.number("duration_ms")
+        val provenance=f.text("provenance")
+        if(row.kind!="track"||event.track!=MediaRef("tido","track",row.id)||event.installation!=f.text("installation_id")||
+            event.at!=f.number("at_ms")||event.heard!=f.number("heard_ms")||event.duration!=duration||event.version!=2L||event.provenance!=provenance||
+            provenance=="legacy_qualified"&&(f.text("local_origin")!="legacy-review"||"legacy_payload" !in f))throw UserError("Retained history evidence differs; original preserved.")
+        val name="phase-d/history-owner/$id"
+        val reservation=ExactJson.obj("partition" to partitionJson(p),"event" to event.json())
+        val old=meta(db,name)
+        if(old!=null&&!StructuralJson.equal(ExactJson.parse(old),reservation))throw UserError("History identity already reserved; explicit recovery required.")
+        if(old==null)putMeta(db,name,ExactJson.encode(reservation))
+        record
+    }
+    internal fun <T> withHistorySource(scope:String,record:LocalRecord,p:PartitionKey,event:ListeningEvent,block:(Boolean)->T):T=transaction {db->
+        val expected=ExactJson.obj("partition" to partitionJson(p),"event" to event.json())
+        val raw=meta(db,"phase-d/history-owner/${record.id}")
+        val valid=raw!=null&&StructuralJson.equal(ExactJson.parse(raw),expected)&&find(db,scope,"history",record.id)==record
+        val path=file(context).absolutePath;evidenceLeases.get().add(path)
+        try{block(valid)}finally{evidenceLeases.get().remove(path)}
+    }
+    internal fun <T> withPortableDrafts(scope:String,p:PartitionKey,block:(JsonValue)->T):T=transaction {
+        if(scope==UNOWNED||partitionKey(scope)!=p)throw UserError("Portable drafts require the exact owned partition.")
+        val drafts=JsonValue.Arr(outbox(scope).filter{it.record.collection in setOf("library","playlist","history")}.map{ExactJson.parse(it.record.payload)})
+        val path=file(context).absolutePath;evidenceLeases.get().add(path)
+        try{block(drafts)}finally{evidenceLeases.get().remove(path)}
+    }
     fun outbox(scope:String):List<PendingEdit> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT id,scope,collection,document,revision,payload,deleted FROM outbox WHERE scope=? ORDER BY sequence",arrayOf(scope)).use {c->buildList{while(c.moveToNext())add(PendingEdit(c.getString(0),LocalRecord(c.getString(1),c.getString(2),c.getString(3),c.getLong(4),c.getString(5),c.getInt(6)!=0)))}}}
     fun outboxEntries(scope:String,operation:String):List<LocalEntry> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT e.id,e.payload FROM outbox_entries e JOIN outbox o ON o.id=e.operation WHERE o.scope=? AND o.id=? ORDER BY e.position",arrayOf(scope,operation)).use{c->buildList{while(c.moveToNext())add(LocalEntry(c.getString(0),c.getString(1)))}}}
     fun recovery():List<RecoveryItem> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT source,digest,reason FROM recovery ORDER BY source",null).use{c->buildList{while(c.moveToNext())add(RecoveryItem(c.getString(0),c.getString(1),c.getString(2)))}}}

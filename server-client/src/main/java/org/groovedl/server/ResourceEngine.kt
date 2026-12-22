@@ -3,9 +3,9 @@ package org.groovedl.server
 import java.util.UUID
 
 /** Explicitly reviewed resource projection; no automatic provider/B-row conversion exists. */
-class ApprovedResourceIntent(val operation:String,val sourceRevision:Long,val key:String,val kind:String,val deleted:Boolean,val metadata:JsonValue,val sourceOperation:String=operation) {
+class ApprovedResourceIntent(val operation:String,val sourceRevision:Long,val key:String,val kind:String,val deleted:Boolean,val metadata:JsonValue,val sourceOperation:String=operation,val convertLegacy:Boolean=false) {
     override fun toString()="[approved local intent]"
-    fun json()=ExactJson.obj("operation" to ExactJson.text(operation),"source_operation" to ExactJson.text(sourceOperation),"source_revision" to jlong(sourceRevision),"key" to ExactJson.text(key),"kind" to ExactJson.text(kind),"deleted" to jbool(deleted),"metadata" to metadata)
+    fun json():JsonValue {val f=ExactJson.obj("operation" to ExactJson.text(operation),"source_operation" to ExactJson.text(sourceOperation),"source_revision" to jlong(sourceRevision),"key" to ExactJson.text(key),"kind" to ExactJson.text(kind),"deleted" to jbool(deleted),"metadata" to metadata);return if(convertLegacy)JsonValue.Obj(f.fields+("convert_legacy" to jbool(true)))else f}
 }
 class ResourceView(val remote:RemoteRecord?,val intents:List<JsonValue>) {override fun toString()="[resource view]"}
 class PreparedBatch internal constructor(val resource:Resource,internal val operations:List<String>,internal val mutations:List<WireMutation>,internal val body:ByteArray) {override fun toString()="[prepared batch]"}
@@ -62,17 +62,18 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
         return bootstrapComplete()
     }
     /** Hold the source owner through storage/vault waits AND native commit, not just validation. */
-    fun prepare(r:Resource,intent:ApprovedResourceIntent,source:ReviewedSource) = source.withLease { reviewedSource ->
+    fun prepare(r:Resource,intent:ApprovedResourceIntent,source:ReviewedSource,expectedBase:JsonValue?=null) = source.withLease { reviewedSource ->
         uuid4(intent.operation);uuid4(intent.sourceOperation);need(intent.sourceRevision>0);need(reviewedSource());need(bootstrapComplete())
         tx(r,{need(reviewedSource())}){t->
             requireResourceAdmission(t,p);need(reviewedSource())
+            if(expectedBase!=null)need(StructuralJson.equal(record(t,r,intent.key)?.json()?:JsonValue.Null,expectedBase))
             prepareInTransaction(t,r,intent)
         }
     }
     private fun prepareInTransaction(t:ResourceTransaction,r:Resource,supplied:ApprovedResourceIntent) {
             // Detach from caller-owned maps/lists before validation and durable serialization.
             val intent=ApprovedResourceIntent(supplied.operation,supplied.sourceRevision,supplied.key,supplied.kind,supplied.deleted,
-                ExactJson.parse(bytes(supplied.metadata),1_000_000,4096),supplied.sourceOperation)
+                ExactJson.parse(bytes(supplied.metadata),1_000_000,4096),supplied.sourceOperation,supplied.convertLegacy)
             val mapping="source/${intent.sourceOperation}/${intent.key}"
             val mapped=t.get(mapping);need(mapped==null||mapped==intent.operation)
             val name="wire/${intent.operation}";val existing=t.get(name)
@@ -82,7 +83,7 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
                 other.required("mutation").objectFields().string("key")==intent.key&&other.string("state")!="acked"&&other["resolved_by"]==null
             })
             val base=record(t,r,intent.key)
-            val mutation=WireMutation(intent.key,intent.kind,base?.revision?:0L,intent.deleted,intent.metadata)
+            val mutation=WireMutation(intent.key,intent.kind,base?.revision?:0L,intent.deleted,intent.metadata,intent.convertLegacy)
             mutation.validate(r,base)
             ExactJson.parse(bytes(mutation.json()),1_000_000,4096) // C budgets never change the B parser defaults.
             if(intent.kind=="selection") {
@@ -102,7 +103,8 @@ class ResourceEngine(private val access:ResourceAccess,private val storage:Resou
         tx(r,{need(reviewedSource())}){t->
             requireResourceAdmission(t,p);need(reviewedSource())
             val previous=retainedWire(t,r,"wire/$previousOperation").objectFields()
-            need(previous.string("state")=="conflict"&&previous["resolved_by"]==null)
+            need(previous.string("state")=="conflict")
+            if(previous["resolved_by"]!=null){need(previous.string("resolved_by")==newIntent.operation);prepareInTransaction(t,r,newIntent);return@tx}
             need(previous.required("mutation").objectFields().string("key")==newIntent.key)
             val current=record(t,r,newIntent.key)?.json()?:JsonValue.Null
             need(StructuralJson.equal(current,reviewedRemote))

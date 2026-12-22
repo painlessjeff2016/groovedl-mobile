@@ -1,0 +1,65 @@
+{
+  "commit": "24ba7894049c2684775121bd0989be40372f3b49",
+  "files": [
+    {
+      "path": "tests/fixtures/media-identity.json",
+      "git_blob": "b84e77132c5aceb8163f9a00e43dfd5d63245516",
+      "sha256": "92894eca4033d4c76b6fdf48cf59cd119cfa9929905deda6f124ef07169c3cae"
+    },
+    {
+      "path": "tests/fixtures/listening-event.json",
+      "git_blob": "ba67c5197a72b8cffd321fdd4295f76e5581d654",
+      "sha256": "113ae76140e4200002afcf832aa344605259fdc04919031f46581b98ab123f8f"
+    },
+    {
+      "path": "tests/fixtures/listening-qualification.json",
+      "git_blob": "2e70489b33a47805f44aa0e5ceb934e0275818a5",
+      "sha256": "43a756215dbd4a351159d93e7c46e787877a5d55fa5369da89cbb1b591bd7998"
+    },
+    {
+      "path": "tests/fixtures/taste-preferences-v1.json",
+      "git_blob": "6401248f1034e91ec87790983fe16ff2e51b7138",
+      "sha256": "22a60b9a4b2bb9cef11f91aa0afe5c04c461139350d68ad5ac5959d2f1d72f69"
+    },
+    {
+      "path": "tests/fixtures/taste-sanitize-wire-cases.json",
+      "git_blob": "b5aaa9e586096ce89ccd86bb57bb5bfb249258a0",
+      "sha256": "391d7dbe9b05a6a5e36449afca455770ae6effb21357a6e5eb8fd95f04ad8c99"
+    },
+    {
+      "path": "tests/fixtures/exact-metadata.json",
+      "git_blob": "40e1b992425a5fd2a13ff208a4d307c6e39beb4e",
+      "sha256": "d6151cbcc8dbe2bb0251ef96dd86e8122f92fd50a3140696f874ae8330df5d12"
+    },
+    {
+      "path": "tests/fixtures/int64-boundaries.json",
+      "git_blob": "33c14474b37d096aaa9bcdc2d300ceec2bd8b6d2",
+      "sha256": "e0418a5085aa61c6992caff816d2ca1a160a425f9c4f9e215e1d61c682a2caef"
+    },
+    {
+      "path": "docs/MEDIA_IDENTITY.md",
+      "git_blob": "3502103a07725b24747684ef95ecda4d1fab278d",
+      "sha256": "d17ef7563fe55b031632b34fc784e48067dc3f0cdad813bfba7e2c478b5208eb"
+    },
+    {
+      "path": "docs/LISTENING_HISTORY.md",
+      "git_blob": "be3ad46b9105116411342ed2d49ff19fed1a09e6",
+      "sha256": "2a81fbc3130fac762dd5eb7cda0d70554b8252b4be669d79860652823aacf709"
+    },
+    {
+      "path": "docs/TASTE_PREFERENCES.md",
+      "git_blob": "b91514e3fff0eadcf4789e35f4e4598c667b6dcf",
+      "sha256": "90b8499f5dee281962faef2bc6a53c5c3888dd4fa1e5dd301b9758fca82d0858"
+    },
+    {
+      "path": "docs/TASTE_IMPLEMENTATION.md",
+      "git_blob": "e086c33746475832237ed8b0ef7ac71f5390991a",
+      "sha256": "1838df3a921d3857813bd868452b4fe64b19241e41422bdd0d375870bec22666"
+    },
+    {
+      "path": "docs/taste-quarantine-v1.schema.json",
+      "git_blob": "9be4911fd60b7d294f317ca59ddf4171a93400c6",
+      "sha256": "9a4c2181e873928efd60e897c85c6080f8c0c880792f632d72b1e689aa0aa4f8"
+    }
+  ]
+}

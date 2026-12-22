@@ -109,7 +109,7 @@ internal fun opaque(s: String) = s.takeIf { it.isNotEmpty() } ?: throw ProtocolF
 data class ResourceBudget(val mutations: Long, val page: Long, val metadataBytes: Long, val requestBytes: Long, val kinds: List<String>, val playlistOccurrences: Long? = null, val identity: String? = null)
 data class Capabilities(val version: String, val serverVersion: String, val mobileReady: Boolean,
                         val resources: Map<String, ResourceBudget>, val responseLimit: Long,
-                        val features: Map<String, Boolean>, val blockedIssues: List<Long>) {
+                        val features: Map<String, Boolean>, val blockedIssues: List<Long>, val extensions:Map<String,JsonValue> = emptyMap()) {
     companion object {
         fun parse(v: JsonValue): Capabilities {
             val o = v.objectFields()
@@ -130,7 +130,8 @@ data class Capabilities(val version: String, val serverVersion: String, val mobi
                 auth.long("retry_after_seconds") != 300L) throw UnsupportedContract()
             return Capabilities(o.string("contract_version"), o.string("server_version"), o.bool("mobile_sync_ready"),
                 resources, o.long("response_byte_limit"), features,
-                (o.required("blocking_issues") as? JsonValue.Arr)?.items?.map { ExactJson.int64(it, true) } ?: throw ProtocolFailure())
+                (o.required("blocking_issues") as? JsonValue.Arr)?.items?.map { ExactJson.int64(it, true) } ?: throw ProtocolFailure(),
+                listOf("media_identity","listening_history","taste_preferences").mapNotNull{k->o[k]?.let{k to ExactJson.parse(bytes(it))}}.toMap())
         }
     }
 }
