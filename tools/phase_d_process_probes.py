@@ -24,7 +24,7 @@ def instrument(package,klass,extras,log,timeout=90):
   result=subprocess.run([adb,'-s',serial,*args],stdout=out,stderr=subprocess.STDOUT,timeout=timeout)
  text=(logs/log).read_text()
  assert result.returncode==0 and 'OK (1 test)' in text,(log,text[-4000:])
-def held(package,klass,extras,tag,marker=None,wal=None,timeout=120,extra_wals=()):
+def held(package,klass,extras,tag,marker=None,wal=None,timeout=120,extra_wals=(),marker_path="no_backup/phase-d-restart/marker"):
  args=['shell','am','instrument','-w','-e','class',klass]
  for key,value in extras.items():args+=['-e',key,value]
  args+=[package+'/androidx.test.runner.AndroidJUnitRunner']
@@ -35,7 +35,7 @@ def held(package,klass,extras,tag,marker=None,wal=None,timeout=120,extra_wals=()
    deadline=time.monotonic()+timeout
    while True:
     if marker is not None:
-     result=command('shell','run-as','org.groovedl.android','cat','no_backup/phase-d-restart/marker',check=False)
+     result=command('shell','run-as','org.groovedl.android','cat',marker_path,check=False)
      ready=result.returncode==0 and result.stdout.strip()==marker
     else:ready=('phaseB=committed' if tag.endswith('b') else 'phaseC=sent') in path.read_text()
     if ready:break
@@ -56,6 +56,10 @@ held('org.groovedl.android.test','org.groovedl.android.PhaseDRestartProbe',{'pha
 instrument('org.groovedl.android.test','org.groovedl.android.PhaseDRestartProbe',{'phaseD':'verify-reservation'},'phase-d-reservation-verify.txt')
 held('org.groovedl.android.test','org.groovedl.android.PhaseDRestartProbe',{'phaseD':'seed-outbox'},'phase-d-outbox',marker='outbox-sending',wal='no_backup/phase-d-restart/private/resource-transport-v1.sqlite-wal',extra_wals=['no_backup/phase-d-restart/private/portable-drafts-v1.sqlite-wal'])
 instrument('org.groovedl.android.test','org.groovedl.android.PhaseDRestartProbe',{'phaseD':'verify-outbox'},'phase-d-outbox-verify.txt')
+# New correction: recreate the actual provider adapter after an OS process stop.
+for state in ['ready','sending']:
+ held('org.groovedl.android.test','org.groovedl.android.MappingRestartProbe',{'mappingRestart':'seed-'+state},'phase-d-mapping-'+state,marker=state,marker_path='no_backup/phase-d-mapping-restart/marker',wal='no_backup/phase-d-mapping-restart/private/resource-transport-v1.sqlite-wal')
+ instrument('org.groovedl.android.test','org.groovedl.android.MappingRestartProbe',{'mappingRestart':'verify-'+state},'phase-d-mapping-'+state+'-verify.txt')
 # Existing accepted B/C probes, with actual process stops at their held durable statuses.
 held('org.groovedl.android.test','org.groovedl.android.PhaseBRestartProbe',{'phaseB':'seed','hold':'1'},'phase-d-existing-b',wal='no_backup/phase-b-restart/private/local-music-v1.sqlite-wal')
 instrument('org.groovedl.android.test','org.groovedl.android.PhaseBRestartProbe',{'phaseB':'verify'},'phase-d-existing-b-verify.txt')
@@ -65,4 +69,4 @@ for stage in ['seed','verify','clear','empty']:
  instrument('org.groovedl.android.test','org.groovedl.android.PlaybackRestartProbe',{'playback_stage':stage},'phase-d-existing-playback-'+stage+'.txt')
  command('shell','am','force-stop','org.groovedl.android')
  print('playback',stage,'passed; process stopped before next stage',flush=True)
-print('8 successful fresh-process/playback verifications; 4 held seeds intentionally terminated and excluded',flush=True)
+print('10 successful fresh-process/playback verifications; 6 held seeds intentionally terminated and excluded',flush=True)

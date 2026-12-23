@@ -27,3 +27,12 @@ internal class FakeCatalogue:MappingCatalogue {
     override fun search(query:String):List<Recording>{queries+=query;return hook?.invoke(query)?:listOf(row)}
 }
 internal fun imported()=ImportedRecording(youtube,"Title",listOf("Artist"),true,"Album",180000,provenance="Synthetic structured music credits")
+
+internal fun exportEvidence(local:AccountDraftEvidence):CompositeAccountDraftEvidence=CompositeAccountDraftEvidence(local,object:PortableDraftStore {
+    override val partition=local.partition
+    override fun <T> withLease(block:(()->JsonValue)->T):T=block{JsonValue.Arr(emptyList())}
+    override fun create(value:JsonValue):PortableDraft=throw AssertionError()
+    override fun createFrom(id:String,revision:Long,value:JsonValue):PortableDraft=throw AssertionError()
+    override fun replace(id:String,revision:Long,value:JsonValue):PortableDraft=throw AssertionError()
+    override fun <T> withDraft(id:String,block:(PortableDraft)->T):T=throw AssertionError()
+})

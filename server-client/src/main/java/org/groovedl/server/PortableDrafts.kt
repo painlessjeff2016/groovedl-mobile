@@ -76,10 +76,22 @@ class PortableTasteEditor(private val engine:ResourceEngine,private val drafts:P
     }
     /** Repeated conflict retains original B/L and requires a NEW explicit reviewed draft. */
     fun reviewConflict(id:String,remote:RemoteRecord):TasteMerge=drafts.withDraft(id){draft->
-        val f=draft.value.objectFields();need(!f.bool("conversion"));val base=f.required("base");val r=if(remote.kind=="profile")Resource.PROFILES else Resource.LIBRARY
+        val f=draft.value.objectFields();need(!f.bool("conversion")&&f["deleted"]!=jbool(true));val base=f.required("base");val r=if(remote.kind=="profile")Resource.PROFILES else Resource.LIBRARY
         val b=RemoteRecord.parse(r,base);val l=f.required("local").objectFields();val fields=array(f.required("fields")).map{it.string()}.toSet()
         val edits=fields.associateWith{if(it in l)FieldEdit.Set(l.getValue(it))else FieldEdit.Remove}
         TasteDraft.edit(b,edits).reconcile(remote)
+    }
+    /** A delete conflict is a new delete decision, never an ordinary field merge. */
+    fun reviewDeletionConflict(id:String,remote:RemoteRecord,confirmed:Boolean):PortableDraft {
+        need(confirmed)
+        return drafts.withDraft(id){draft->
+            val f=draft.value.objectFields();need(f["deleted"]==jbool(true)&&!f.bool("conversion"))
+            val old=RemoteRecord.parse(Resource.PROFILES,f.required("base"))
+            need(remote.key==old.key&&remote.kind==old.kind&&remote.revision>old.revision&&!remote.deleted&&!remote.quarantined&&remote.metadata.objectFields()["schema_version"]==jlong(1))
+            PortableMetadata.author(remote.metadata,true,remote.metadata)
+            // createFrom runs after this owner lease; it repeats parent-revision CAS atomically.
+            draft
+        }.let{draft->drafts.createFrom(id,draft.revision,ExactJson.obj("base" to remote.json(),"local" to ExactJson.obj(),"deleted" to jbool(true),"fields" to JsonValue.Arr(emptyList()),"operation" to ExactJson.text(UUID.randomUUID().toString()),"conversion" to jbool(false),"previous" to draft.value.objectFields().required("operation"),"parent_id" to ExactJson.text(id),"parent_revision" to jlong(draft.revision)))}
     }
     fun reviewReconciliation(id:String,remote:RemoteRecord,confirmed:Boolean):PortableDraft {
         need(confirmed)

@@ -306,6 +306,7 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
         if(row.kind!="track"||event.track!=MediaRef("tido","track",row.id)||event.installation!=f.text("installation_id")||
             event.at!=f.number("at_ms")||event.heard!=f.number("heard_ms")||event.duration!=duration||event.version!=2L||event.provenance!=provenance||
             provenance=="legacy_qualified"&&(f.text("local_origin")!="legacy-review"||"legacy_payload" !in f))throw UserError("Retained history evidence differs; original preserved.")
+        checkHistorySourceReservations(db,scope,record,p)
         val name="phase-d/history-owner/$id"
         val reservation=ExactJson.obj("partition" to partitionJson(p),"event" to event.json())
         val old=meta(db,name)
@@ -314,17 +315,65 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
         record
     }
     internal fun <T> withHistorySource(scope:String,record:LocalRecord,p:PartitionKey,event:ListeningEvent,block:(Boolean)->T):T=transaction {db->
+        checkHistorySourceReservations(db,scope,record,p)
         val expected=ExactJson.obj("partition" to partitionJson(p),"event" to event.json())
         val raw=meta(db,"phase-d/history-owner/${record.id}")
         val valid=raw!=null&&StructuralJson.equal(ExactJson.parse(raw),expected)&&find(db,scope,"history",record.id)==record
         val path=file(context).absolutePath;evidenceLeases.get().add(path)
         try{block(valid)}finally{evidenceLeases.get().remove(path)}
     }
-    internal fun <T> withPortableDrafts(scope:String,p:PartitionKey,block:(JsonValue)->T):T=transaction {
+    private fun checkHistorySourceReservations(db:SQLiteDatabase,scope:String,record:LocalRecord,p:PartitionKey) {
+        if(scope!=UNOWNED&&partitionKey(scope)!=p)throw UserError("History belongs to another partition.")
+        checkReservation(historyReservation(db,scope,record.id),record.payload)
+        if(scope==UNOWNED) {
+            val target=db.rawQuery("SELECT id FROM partitions WHERE origin=? AND deployment=? AND account=? AND generation=?",arrayOf(p.origin.value,p.deployment,p.account,p.generation)).use{if(it.moveToFirst())it.getString(0)else null}
+            if(target!=null&&historyReservation(db,target,record.id)!=null)throw UserError("Destination listening identity is reserved; explicit conflict review required.")
+        }
+    }
+    private fun portableDraftSnapshot(db:SQLiteDatabase,scope:String):JsonValue {
+        var budget=0L
+        fun charge(raw:String) {budget+=raw.toByteArray(Charsets.UTF_8).size+64L;if(budget>20*1024*1024)throw UserError("Retained drafts exceed safe review limits; no export delivered.")}
+        fun bounded(raw:String):JsonValue {charge(raw);return ExactJson.parse(raw)}
+        val values=mutableListOf<JsonValue>()
+        db.rawQuery("SELECT id,payload FROM outbox WHERE scope=? AND collection IN ('library','playlist','history') AND NOT(collection='library' AND document IN ('queue','recent')) ORDER BY sequence",arrayOf(scope)).use{rows->while(rows.moveToNext()) {
+            val operation=rows.getString(0);charge(operation);val payload=bounded(rows.getString(1));val occurrences=mutableListOf<JsonValue>()
+            db.rawQuery("SELECT id,payload FROM outbox_entries WHERE operation=? ORDER BY position",arrayOf(operation)).use{entries->while(entries.moveToNext()) {
+                val id=entries.getString(0);charge(id);occurrences+=ExactJson.obj("id" to jsonText(id),"payload" to bounded(entries.getString(1)))
+            }}
+            values+=ExactJson.obj("operation" to jsonText(operation),"payload" to payload,"entries" to JsonValue.Arr(occurrences))
+        }}
+        return JsonValue.Arr(values)
+    }
+    internal fun <T> withPortableDrafts(scope:String,p:PartitionKey,block:(JsonValue)->T):T=transaction {db->
         if(scope==UNOWNED||partitionKey(scope)!=p)throw UserError("Portable drafts require the exact owned partition.")
-        val drafts=JsonValue.Arr(outbox(scope).filter{it.record.collection in setOf("library","playlist","history")}.map{ExactJson.parse(it.record.payload)})
-        val path=file(context).absolutePath;evidenceLeases.get().add(path)
+        val drafts=portableDraftSnapshot(db,scope);val path=file(context).absolutePath;evidenceLeases.get().add(path)
         try{block(drafts)}finally{evidenceLeases.get().remove(path)}
+    }
+    /** One B writer snapshot across old/fresh partitions and unowned reserved sources. */
+    internal fun <T> withGenerationSources(oldScope:String,freshScope:String,old:PartitionKey,fresh:PartitionKey,block:(JsonValue)->T):T=transaction {db->
+        if(partitionKey(oldScope)!=old||partitionKey(freshScope)!=fresh)throw UserError("Generation evidence requires exact owned partitions.")
+        var size=0L
+        fun parse(raw:String):JsonValue {size+=raw.toByteArray(Charsets.UTF_8).size;if(size>20*1024*1024)throw UserError("Recovery evidence exceeds safe review limits.");return ExactJson.parse(raw)}
+        val oldValues=mutableListOf<JsonValue>();val freshValues=mutableListOf<JsonValue>()
+        db.rawQuery("SELECT key,value FROM meta WHERE substr(key,1,22)='phase-d/history-owner/'",null).use{c->while(c.moveToNext()) {
+            val value=parse(c.getString(1));val partition=(value as? JsonValue.Obj)?.fields?.get("partition")?:throw UserError("History ownership needs recovery.")
+            val target=when {StructuralJson.equal(partition,partitionJson(old))->oldValues;StructuralJson.equal(partition,partitionJson(fresh))->freshValues;else->null}
+            if(target!=null) {
+                val id=c.getString(0).removePrefix("phase-d/history-owner/");requireUuid(id)
+                val records=listOf(oldScope,freshScope,UNOWNED).mapNotNull{scope->find(db,scope,"history",id)?.let{r->
+                    checkReservation(historyReservation(db,scope,id),r.payload)
+                    ExactJson.obj("scope" to jsonText(scope),"payload" to parse(r.payload))
+                }}
+                target+=ExactJson.obj("reservation" to value,"sources" to JsonValue.Arr(records))
+            }
+        }}
+        for((scope,values) in listOf(oldScope to oldValues,freshScope to freshValues)) {
+            val drafts=portableDraftSnapshot(db,scope)
+            if((drafts as JsonValue.Arr).items.isNotEmpty())values+=ExactJson.obj("portable_drafts" to drafts)
+        }
+        val value=ExactJson.obj("old" to JsonValue.Arr(oldValues),"fresh" to JsonValue.Arr(freshValues))
+        val path=file(context).absolutePath;evidenceLeases.get().add(path)
+        try{block(value)}finally{evidenceLeases.get().remove(path)}
     }
     fun outbox(scope:String):List<PendingEdit> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT id,scope,collection,document,revision,payload,deleted FROM outbox WHERE scope=? ORDER BY sequence",arrayOf(scope)).use {c->buildList{while(c.moveToNext())add(PendingEdit(c.getString(0),LocalRecord(c.getString(1),c.getString(2),c.getString(3),c.getLong(4),c.getString(5),c.getInt(6)!=0)))}}}
     fun outboxEntries(scope:String,operation:String):List<LocalEntry> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT e.id,e.payload FROM outbox_entries e JOIN outbox o ON o.id=e.operation WHERE o.scope=? AND o.id=? ORDER BY e.position",arrayOf(scope,operation)).use{c->buildList{while(c.moveToNext())add(LocalEntry(c.getString(0),c.getString(1)))}}}
@@ -348,6 +397,7 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
             if(event.id!=id)throw UserError("Frozen listening identity needs recovery.")
             candidates+=HistoryReservation(measuredPayload(db,event),false)
         }
+        db.rawQuery("SELECT payload FROM outbox WHERE scope=? AND collection='history' AND document=?",arrayOf(scope,id)).use{c->while(c.moveToNext())candidates+=HistoryReservation(c.getString(0),true)}
         val source="unqualified-event/$scope/$id"
         db.rawQuery("SELECT digest FROM sources WHERE source=?",arrayOf(source)).use{c->while(c.moveToNext())candidates+=HistoryReservation(sourceBytes(db,source,c.getString(0)).toString(Charsets.UTF_8),true)}
         if(candidates.map{it.payload}.distinct().size>1)throw UserError("Conflicting retained listening identity; evidence preserved for review.")

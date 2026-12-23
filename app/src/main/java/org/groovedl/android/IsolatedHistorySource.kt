@@ -22,3 +22,9 @@ class IsolatedHistorySource(private val db:LocalMusicDatabase,private val scope:
 class LocalPortableDrafts(private val db:LocalMusicDatabase,private val scope:String,override val partition:PartitionKey):AccountDraftEvidence {
     override fun <T> withLease(block:(()->JsonValue)->T):T=db.withPortableDrafts(scope,partition){value->block{value}}
 }
+
+/** Explicit old/fresh local ownership evidence; never an account adoption or replay. */
+class LocalGenerationSources(private val db:LocalMusicDatabase,private val oldScope:String,private val freshScope:String,
+    override val oldPartition:PartitionKey,override val freshPartition:PartitionKey):GenerationLocalEvidence {
+    override fun <T> withLease(block:(()->JsonValue)->T):T=db.withGenerationSources(oldScope,freshScope,oldPartition,freshPartition){value->block{value}}
+}

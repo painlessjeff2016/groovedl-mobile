@@ -3,6 +3,21 @@ package org.groovedl.server
 import java.util.UUID
 
 interface AccountDraftEvidence:RecoveryEvidence {val partition:PartitionKey}
+/** B (including occurrence snapshots) -> portable owner -> C -> vault -> state.
+ * Both owners are mandatory, even when their current snapshots are empty.
+ */
+class CompositeAccountDraftEvidence(private val local:AccountDraftEvidence,private val portable:PortableDraftStore):AccountDraftEvidence {
+    override val partition=local.partition
+    init {need(portable.partition==partition)}
+    override fun <T> withLease(block:(()->JsonValue)->T):T=local.withLease{readLocal->portable.withLease{readPortable->
+        fun read():JsonValue {
+            need(local.partition==partition&&portable.partition==partition)
+            val value=ExactJson.obj("local" to readLocal(),"portable" to readPortable())
+            need(bytes(value).size<=20971520);return value
+        }
+        block(::read)
+    }}
+}
 class SanitizeReview internal constructor(internal val marker:RemoteRecord,internal val resource:Resource,internal val nonce:String) {
     override fun toString()="[sanitization review: current record only, not physical erasure]"
 }
@@ -40,7 +55,7 @@ class TastePrivacy(private val access:ResourceAccess,storage:ResourceStorage,c:C
         }
     }
     /** The receiver must finish delivery synchronously without reacquiring credentials/local owners. */
-    fun export(drafts:AccountDraftEvidence,deliver:(ByteArray)->Unit) {
+    fun export(drafts:CompositeAccountDraftEvidence,deliver:(ByteArray)->Unit) {
         need(drafts.partition==state.partition)
         val value=call(PhaseDRoute.EXPORT)
         validateExport(value);val encoded=bytes(value)

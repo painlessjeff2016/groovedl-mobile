@@ -17,13 +17,14 @@ class MappingReviewPanel(context:Context,private val workflow:MappingCandidateWo
     val search=Button(context).apply{text="Search catalogue"}
     val keep=Button(context).apply{text="Keep unresolved / cancel"}
     val unmap=Button(context).apply{text="Remove mapping";isEnabled=review.revision>0}
+    val archivePending=Button(context).apply{text="Archive pending assertion (outcome may be unknown)";isEnabled=review.pendingState in setOf("ready","sending")}
     private val candidates=LinearLayout(context).apply{orientation=VERTICAL}
     private var epoch=0;private var closed=false
     init {
         orientation=VERTICAL
         addView(TextView(context).apply{text="Original recording\n${review.source.title}\nCredits: ${review.source.creditedArtists.joinToString()}\n${review.source.album}\nDuration: ${review.source.duration?.takeIf{it>0}?.let{"$it ms"}?:"unknown"}; version: ${review.source.version.ifBlank{"unknown"}}; explicit: ${review.source.explicit?:"unknown"}\n${review.source.source.provider}/${review.source.source.kind}/${review.source.source.id}\nProvenance: ${review.source.provenance}\nChannel/display text is not verified artist identity. Suggestions are not exhaustive or stream authorization."})
         addView(TextView(context).apply{text="Observed mapping revision: ${review.revision}\nCurrent target: ${review.observedMapping?.target?.let{"${it.provider}/${it.kind}/${it.id}"}?:"unmapped / never mapped"}\nPending: ${review.pendingState?:"none"}\nConflict target: ${review.conflictCurrent?.target?.let{"${it.provider}/${it.kind}/${it.id}"}?:"none / unmapped"}\nConflicts require refreshed journal state and a new explicit review."})
-        addView(query);addView(search);addView(status);addView(candidates);addView(unmap);addView(keep)
+        addView(query);addView(search);addView(status);addView(candidates);addView(unmap);addView(archivePending);addView(keep)
         search.setOnClickListener {
             val token=++epoch;val input=query.text.toString();search.isEnabled=false
             executor.execute {
@@ -31,6 +32,7 @@ class MappingReviewPanel(context:Context,private val workflow:MappingCandidateWo
                 catch(_:Exception){post{if(!closed&&token==epoch)failReview()}}
             }
         }
+        archivePending.setOnClickListener{performConfirmation{workflow.archivePending(review,true)}}
         keep.setOnClickListener{closed=true;epoch++;workflow.cancel();status.text="Original retained; no mapping changed.";candidates.removeAllViews()}
         unmap.setOnClickListener{performConfirmation{workflow.unmap(review,true)}}
     }
@@ -45,7 +47,7 @@ class MappingReviewPanel(context:Context,private val workflow:MappingCandidateWo
     private fun performConfirmation(action:()->Unit) {
         if(closed)return
         val token=++epoch;search.isEnabled=false;unmap.isEnabled=false;candidates.removeAllViews()
-        executor.execute{try{action();post{if(token==epoch){closed=true;status.text="Explicit mapping assertion retained locally. Playback and original records are unchanged."}}}
+        executor.execute{try{action();post{if(token==epoch){closed=true;status.text="Explicit mapping assertion retained locally. Refresh the journal and review afresh before another assertion. Playback and original records are unchanged."}}}
             catch(_:Exception){post{if(token==epoch)failReview()}}}
     }
     private fun failReview(){search.isEnabled=true;status.text="Account, mapping, network or catalogue changed/unavailable. Review afresh; original data is retained."}

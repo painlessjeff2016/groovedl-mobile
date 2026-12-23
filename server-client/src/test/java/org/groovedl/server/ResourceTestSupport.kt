@@ -63,3 +63,8 @@ internal fun ResourceEngine.reconcile(r:Resource,old:String,intent:ApprovedResou
 internal fun faultEvidence(read:()->JsonValue)=object:RecoveryEvidence {
     override fun <T> withLease(block:(()->JsonValue)->T):T=block(read)
 }
+
+/** Accepted C-only regressions; full pinned D-capable recovery is covered separately. */
+internal fun cRecovery(old:PartitionKey,access:ResourceAccess,storage:ResourceStorage,c:Capabilities,local:RecoveryEvidence=EmptyRecoveryEvidence)=
+    GenerationRecovery(old,access,storage,c.copy(features=c.features-filteredDFeatures,extensions=emptyMap()),local)
+private val filteredDFeatures=setOf("provider_identity","listening_history","explicit_legacy_conversion")

@@ -5,15 +5,8 @@ class HistoryEngine(private val access:ResourceAccess,storage:ResourceStorage,c:
     private val s=PhaseDStorage(access,storage,"history");private val api=PhaseDApi(access,c)
     val partition get()=s.partition
     private fun remote(t:PhaseDStorage.Tx,id:String)=t.value("remote/${uuid4(id)}")?.let{HistoryChange.parse(it).also{r->need(r.id==id)}}
-    private fun pending(t:PhaseDStorage.Tx,id:String)=t.value("pending/${uuid4(id)}")?.also{v->
-        val f=v.objectFields();need(f.string("kind") in setOf("append","delete"))
-        need(f.keys==setOf("kind","state","attempts")+(if(f.string("kind")=="append")setOf("event")else emptySet())+f.keys.intersect(setOf("due","server_revision")))
-        need(!PortableMetadata.sensitive(v));f["due"]?.let{ExactJson.int64(it)};f["server_revision"]?.let{ExactJson.int64(it,true)}
-        if(f.string("state") in setOf("acked","conflict","deleted"))ExactJson.int64(f.required("server_revision"),true)
-        if(f.string("state") in setOf("sending","acked","conflict"))need(f.long("attempts")>0)
-        need(f.string("state") in setOf("ready","sending","acked","conflict","deleted","invalid","stopped"))
-        need(f.long("attempts")<=5);if(f.string("kind")=="append")need(ListeningEvent.parse(f.required("event")).id==id)
-    }
+    private fun pending(t:PhaseDStorage.Tx,id:String)=t.value("pending/${uuid4(id)}")?.also{validateHistoryPending(it,id)}
+
     fun pending(id:String)=s.tx{pending(it,id)}
     fun enqueue(event:ListeningEvent,owner:ReviewedSource)=owner.withLease{valid->s.tx({need(valid())}){t->
         need(valid());need(event.version==2L)
@@ -112,4 +105,14 @@ class HistoryEngine(private val access:ResourceAccess,storage:ResourceStorage,c:
         }
         events.filterKeys{t.get("deleted/$it")==null}.values.toList()
     }
+}
+
+internal fun validateHistoryPending(v:JsonValue,id:String) {
+        val f=v.objectFields();need(f.string("kind") in setOf("append","delete"))
+        need(f.keys==setOf("kind","state","attempts")+(if(f.string("kind")=="append")setOf("event")else emptySet())+f.keys.intersect(setOf("due","server_revision")))
+        need(!PortableMetadata.sensitive(v));f["due"]?.let{ExactJson.int64(it)};f["server_revision"]?.let{ExactJson.int64(it,true)}
+        if(f.string("state") in setOf("acked","conflict","deleted"))ExactJson.int64(f.required("server_revision"),true)
+        if(f.string("state") in setOf("sending","acked","conflict"))need(f.long("attempts")>0)
+        need(f.string("state") in setOf("ready","sending","acked","conflict","deleted","invalid","stopped"))
+        need(f.long("attempts")<=5);if(f.string("kind")=="append")need(ListeningEvent.parse(f.required("event")).id==id)
 }

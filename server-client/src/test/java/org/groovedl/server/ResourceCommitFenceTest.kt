@@ -40,7 +40,7 @@ class ResourceCommitFenceTest {
             val store=MemoryResources();val e=ResourceEngine(access,store,resourceCaps)
             var recovery:GenerationRecovery?=null;var review:RecoveryReview?=null
             if(operation=="promotion") {
-                recovery=GenerationRecovery(partitionA,access,store,resourceCaps);recovery.begin(true);recovery.bootstrap(4);review=recovery.review()
+                recovery=cRecovery(partitionA,access,store,resourceCaps);recovery.begin(true);recovery.bootstrap(4);review=recovery.review()
             }else e.bootstrap(4)
             if(operation=="ack")e.prepare(Resource.FAVOURITES,approved()){true}
             val before=store.data.mapValues{it.value.toMap()}

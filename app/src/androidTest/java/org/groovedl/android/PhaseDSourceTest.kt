@@ -51,4 +51,73 @@ class PhaseDSourceTest {
             assertEquals(before,c.getSharedPreferences("private_account",0).all);assertTrue(db.library(scope,"queue").isEmpty());db.close()
         }finally{c.dispose()}
     }
+    private fun sql(c:MusicFixtureContext,work:(android.database.sqlite.SQLiteDatabase)->Unit) {
+        android.database.sqlite.SQLiteDatabase.openDatabase(LocalMusicDatabase.file(c).path,null,android.database.sqlite.SQLiteDatabase.OPEN_READWRITE).use(work)
+    }
+    private fun snapshot(c:MusicFixtureContext):List<String> = buildList {
+        sql(c){db->for(table in listOf("meta","partitions","records","entries","outbox","outbox_entries","sources","source_chunks","recovery","sqlite_sequence"))db.rawQuery("SELECT * FROM $table",null).use{v->while(v.moveToNext())add(table+(0 until v.columnCount).map{if(v.getType(it)==android.database.Cursor.FIELD_TYPE_BLOB)android.util.Base64.encodeToString(v.getBlob(it),0)else v.getString(it)}.toString())}}
+    }.sorted()
+    private fun pending(c:MusicFixtureContext,scope:String,id:String,row:Row,heard:Long)=sql(c){db->db.execSQL("INSERT INTO meta VALUES(?,?)",arrayOf("listen-pending/$scope/$id",org.json.JSONObject().put("id",id).put("track",row.json()).put("at",1000).put("heard",heard).put("duration",org.json.JSONObject.NULL).put("context","fixture").toString()))}
+    private fun quarantine(c:MusicFixtureContext,scope:String,id:String,payload:String)=sql(c){db->
+        val source="unqualified-event/$scope/$id";val raw=payload.toByteArray();val hash=java.security.MessageDigest.getInstance("SHA-256").digest(raw).joinToString(""){"%02x".format(it)}
+        db.execSQL("INSERT INTO sources VALUES(?,?)",arrayOf(source,hash));db.execSQL("INSERT INTO source_chunks VALUES(?,?,?,?)",arrayOf(source,hash,0,raw));db.execSQL("INSERT INTO recovery VALUES(?,?,?)",arrayOf(source,hash,"Synthetic conflicting reservation"))
+    }
+    @Test fun historyBridgeRejectsAllConflictingSourceSurfacesAndEveryDestinationReservation() {
+        for(kind in listOf("source-pending","source-journal","source-quarantine","destination-pending-exact","destination-pending-conflict","destination-quarantine-exact","destination-quarantine-conflict","destination-record-exact","destination-record-conflict")) {
+            val c=MusicFixtureContext(InstrumentationRegistry.getInstrumentation().targetContext)
+            try {
+                var db=LocalMusicDatabase(c);val scope=db.partition(p);val source=LocalMusicDatabase.UNOWNED;val id=uuid();val row=Row("track","Opaque:ABC","Original","Artist")
+                db.recordHistory(source,id,row,1000,30000,null);val record=db.get(source,"history",id)!!
+                val changed=jsonEncode(jsonObject(record.payload)+( "heard_ms" to JsonValue.Num("30001")))
+                when(kind) {
+                    "source-pending"->pending(c,source,id,row,30001)
+                    "source-journal"->sql(c){it.execSQL("INSERT INTO outbox(id,scope,collection,document,revision,payload,deleted) VALUES(?,?,'history',?,1,?,0)",arrayOf(uuid(),source,id,changed))}
+                    "source-quarantine"->quarantine(c,source,id,changed)
+                    else->when {
+                        kind.startsWith("destination-pending")->pending(c,scope,id,row,if(kind.endsWith("exact"))30000 else 30001)
+                        kind.startsWith("destination-quarantine")->quarantine(c,scope,id,if(kind.endsWith("exact"))record.payload else changed)
+                        else->db.recordHistory(scope,id,row,1000,if(kind.endsWith("exact"))30000 else 30001,null)
+                    }
+                }
+                db.close();val before=snapshot(c)
+                repeat(2) {
+                    db=LocalMusicDatabase(c)
+                    SQLiteResourceStorage(c).use{store->val history=HistoryEngine(Access(),store,caps(),now={1000});try{IsolatedHistorySource(db,source).prepare(history,id,record.revision,MediaRef("tido","track",row.id),true);fail(kind)}catch(_:UserError){};assertNull(history.pending(id))}
+                    db.close();assertEquals(kind,before,snapshot(c))
+                }
+            }finally{c.dispose()}
+        }
+    }
+    @Test fun reservedHistoryIsRevalidatedUnderTheLeaseAndExactCrashResumeRemainsValid() {
+        val c=MusicFixtureContext(InstrumentationRegistry.getInstrumentation().targetContext)
+        try {
+            var db=LocalMusicDatabase(c);val scope=db.partition(p);val id=uuid();val row=Row("track","Opaque:ABC","Original","Artist")
+            db.recordHistory(scope,id,row,1000,30000,null);val record=db.get(scope,"history",id)!!
+            val event=ListeningEvent.measured(id,db.installationId(),MediaRef("tido","track",row.id),1000,30000,null)
+            db.reserveHistorySource(scope,id,record.revision,p,event,true);db.close();db=LocalMusicDatabase(c)
+            SQLiteResourceStorage(c).use{store->val h=HistoryEngine(Access(),store,caps(),now={1000});IsolatedHistorySource(db,scope).prepare(h,id,record.revision,event.track,true);assertEquals(1,h.events().size)}
+            // Corrupt a retained journal AFTER reservation, before the source lease.
+            val changed=jsonEncode(jsonObject(record.payload)+( "heard_ms" to JsonValue.Num("30001")))
+            sql(c){it.execSQL("UPDATE outbox SET payload=? WHERE scope=? AND collection='history' AND document=?",arrayOf(changed,scope,id))};val before=snapshot(c)
+            SQLiteResourceStorage(c).use{store->val h=HistoryEngine(Access(),store,caps(),now={1000});try{IsolatedHistorySource(db,scope).prepare(h,id,record.revision,event.track,true);fail()}catch(_:UserError){};assertEquals(1,h.events().size)}
+            assertEquals(before,snapshot(c));db.close()
+        }finally{c.dispose()}
+    }
+
+    @Test fun knownQualifiedLegacyMigrationIsExplicitWhileAmbiguousRestoresStayLocal() {
+        for(ambiguous in listOf(false,true)) {
+            val c=MusicFixtureContext(InstrumentationRegistry.getInstrumentation().targetContext)
+            try {
+                val row=Row("track","actual-legacy","Original")
+                c.getSharedPreferences("library",0).edit().putString("listening_history",org.json.JSONArray().put(org.json.JSONObject().put("track",row.json()).put("at",1000).put("heardMs",1500)).toString()).commit()
+                val db=LocalMusicDatabase(c);val scope=db.partition(p);val record=db.records(LocalMusicDatabase.UNOWNED,"history").single()
+                if(ambiguous)sql(c){it.execSQL("UPDATE records SET payload=? WHERE scope=? AND collection='history' AND id=?",arrayOf(jsonEncode(jsonObject(record.payload)-"legacy_payload"),LocalMusicDatabase.UNOWNED,record.id))}
+                SQLiteResourceStorage(c).use{store->val h=HistoryEngine(Access(),store,caps(),now={1000})
+                    if(ambiguous){try{IsolatedHistorySource(db,LocalMusicDatabase.UNOWNED).prepare(h,record.id,record.revision,MediaRef("tido","track",row.id),true);fail()}catch(_:UserError){};assertTrue(h.events().isEmpty())}
+                    else {IsolatedHistorySource(db,LocalMusicDatabase.UNOWNED).prepare(h,record.id,record.revision,MediaRef("tido","track",row.id),true);assertEquals("legacy_qualified",h.events().single().provenance);assertNull(h.events().single().duration)}
+                };assertTrue(db.outbox(scope).isEmpty());assertNotNull(db.get(LocalMusicDatabase.UNOWNED,"history",record.id));db.close()
+            }finally{c.dispose()}
+        }
+    }
+
 }

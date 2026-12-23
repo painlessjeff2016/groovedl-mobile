@@ -299,3 +299,159 @@ these local results do not self-accept Phase D or authorize Phase E.
 Diff whitespace review: one trailing space is retained verbatim in pinned
 `contract/phase-d/MEDIA_IDENTITY.md:13` to preserve its verified source blob/hash;
 no authored production/test/tooling whitespace errors were reported.
+
+## D1–D5 independent-review corrections
+
+Review: [server #1 comment 7972052214](https://github.com/painlessjeff2016/GrooveDL-Server/issues/1#issuecomment-7972052214).
+The corrections extend the existing D branch; parent is the reviewed `7a7a8e5`.
+Pin, live-sync gates and production playback remain unchanged.
+
+### D1 — restarted pending assertions
+
+A new catalogue instance still invalidates old search/confirmation and cannot
+reuse an old provider epoch. A fresh explicit `archivePending` review binds the
+current server partition/account, provider epoch, source and exact pending
+ID/state/bytes. It stops dispatch and archives the original ready/sending row
+under a separate immutable abandonment receipt. The original request, base,
+provider epoch, attempts, outcome and uncertainty survive. It does not replay
+old credentials or claim that an uncertain remote request was cancelled.
+
+Both states require a journal refresh after archival and then a new bounded
+search, exact-target verification and explicit confirmation. Only that new
+review may produce a new intent/base. An already in-flight request may still
+have committed; a later conflict remains explicit. Same-epoch exact-byte retry
+remains separate and cannot bypass catalogue ownership. The isolated panel adds
+an explicit archive action with the unknown-outcome limitation.
+
+Actual-provider-adapter restart probes now use the real `SessionStore` and
+`IsolatedTidoCatalogue`, with only catalogue I/O injected synthetically. Ready
+and sending fixtures are force-stopped with WAL open; a new process/adapter must
+archive, refresh and re-review successfully. Stale provider-account reviews
+reject, and the exact original archived row is checked after restart. No real
+provider or server request is involved.
+
+### D2 — all immutable B reservations
+
+History source preparation and the held B source lease both resolve the existing
+record, pending journal, immutable outbox and quarantine reservations. Unowned
+sources additionally reject every existing destination reservation (even an
+exact payload) in the reviewed target partition. Contradictory or ambiguous
+restored surfaces fail before ownership/C enqueue. Legitimate same-owner exact
+records/reservations can resume after a crash. The global D ownership marker is
+an additional constraint, never a substitute for B's existing resolver.
+
+No source row, original journal/outbox or quarantine is repaired/deleted. The
+lease repeats the complete checks and excludes independent B writers through
+C commit. Known-qualified legacy migration is distinguished by the retained
+migration origin and original legacy payload; explicit review does not fabricate
+those fields for an ambiguous restore. Legacy duration stays null.
+
+### D3 — delete remains delete
+
+Deletion drafts cannot enter ordinary field conflict reconciliation. A separate
+`reviewDeletionConflict` requires affirmative confirmation of a newer eligible
+live v1 profile and creates a new deletion child bound to that observed revision.
+Parent revision CAS and C's exact current-base check remain mandatory. Stale,
+tombstone, quarantine and unsupported-version cases reject. Original deletion,
+remote conflict and child lineage remain retained after native reopen. Preparing
+a deletion does not locally clear active selection; only the server's journaled
+result can supply that change.
+
+### D4 — complete generation review
+
+Full pinned D-capable recovery now requires explicit `GenerationLocalEvidence`.
+It cannot fall back to the C-only constructor. A genuinely C-only capability
+subset still supports the accepted C recovery and rejects any retained D names.
+The existing C-only regression cases explicitly declare that test-only subset;
+shared pinned fixtures and their hashes are unchanged. New tests exercise the
+complete pinned contract instead.
+
+`LocalGenerationSources` holds one B writer snapshot across exact old/fresh
+scopes, unowned history ownership reservations and relevant immutable B outbox
+occurrence snapshots. `SQLiteGenerationEvidence` adds both generations' current
+and archived portable drafts under the separate draft writer owner. The order
+is B owner -> draft owner -> C old/fresh writer -> vault -> manager state. No old
+credential is reactivated to read old drafts. These owners stay held through
+actual commit/rollback; read callbacks cannot reacquire the vault.
+
+Begin rejects pre-populated fresh D namespaces and fresh local ownership/draft
+evidence before creating a stage. Promotion requires completed four C journals
+AND both independent D mapping/history journals. D pagination remains bounded
+per invocation and continues explicitly. Recovery projects/digests old/new D
+remotes, pending/conflicts/archives, deletion reservations and ancillary D state,
+plus the leased local evidence. Retained identities/pending state/privacy are
+validated before display; unknown or malformed D namespaces fail closed.
+Review evidence and D state are bounded to 20 MiB; over-budget reviews stop with
+original data retained. This is a review bound, not a storage-retention cap.
+
+Old D work stays frozen and byte-preserved: no automatic reissue, adoption,
+reassignment, cursor conversion or copied pending work in the new generation.
+Any changed old/new partition or local evidence invalidates the exact stage
+review/digest; a new explicit review is required. Native reopen and independent
+local-owner contention tests complement existing accepted C vault fences.
+
+### D5 — complete retained occurrence scan
+
+B draft scans now stream the full relevant account outbox record AND normalized
+`outbox_entries` payloads in immutable occurrence order. Cleaning a current row
+does not erase its older immutable draft from the scan. Queue/recents remain
+local, and unrelated scopes are excluded. B bounds the scan incrementally and
+fails closed before building unbounded retained data.
+
+Export requires `CompositeAccountDraftEvidence`: both B and the portable-draft
+owner are mandatory, including when empty. It leases B -> portable drafts -> C
+through final vault checks and synchronous delivery. No caller can accidentally
+supply the B-only adapter to the export API. Nested reserved members in entries
+block delivery without displaying values or paths. Tests cover library/playlist
+entries, historical snapshots, clean and foreign scopes, portable owner edits
+and B edits during the unchanged backing-file-lock wait.
+
+### Correction validation receipt
+
+- **243 JVM passed**: 96 app + 147 foundation, zero failures/errors/skips.
+  Six new JVM correction methods cover both pending states, stale account/state,
+  full-contract recovery admission, D pagination/evidence/digest validation and
+  local-owner serialization. Existing shared fixtures and 360 captured response
+  codec tests remain in that suite.
+- **5 Python tests passed**, controller syntax checked.
+- Complete app/foundation test/build/lint/instrumentation compilation passed:
+  `.local-build/phase-d-corrections-reviewed-build.log` (1m36s).
+  Final added native assertions compiled/linted successfully in
+  `.local-build/phase-d-corrections-native-final-build.log` (41s).
+- Disposable API35 QEMU `phase_a_review`: **78 app + 18 foundation/storage passed**.
+  The ten new native methods cover source/destination reservation matrices,
+  post-reservation contradiction and exact crash resume, actual legacy migration
+  versus missing provenance, occurrence archives/scope isolation, both writer
+  owners across final file-fence waits, deletion conflict/reopen and D-aware
+  generation recovery/admission/reopen.
+- Controller: **10 successful fresh-process/playback verifications**;
+  **6 held seeds deliberately stopped and excluded**. Includes both new real
+  adapter ready/sending recovery probes, the previous D boundaries and accepted
+  B/C/playback probes. Total successful native executions: **106**.
+- Logs: `.local-build/phase-a-disposable/phase-d-corrections-app.txt`,
+  `phase-d-corrections-storage.txt`, `phase-d-process-vnqhz7tw/`;
+  Python: `.local-build/phase-d-corrections-python.log`.
+
+Validation attempts: an initial restricted-environment invocation could not start
+Gradle's local lock networking. After running with the required local networking,
+an intermediate C fault-injection regression detected extra begin-time evidence
+reads. C-only staging retains its accepted begin behavior; D staging explicitly
+leases/validates its fresh external evidence. The original fault assertion and
+all final C freshness/401/vault regressions pass. No final native/JVM test failure,
+assertion weakening, timeout increase or durability reduction is claimed/hidden.
+No new Rust execution is claimed: pinned Rust/capture provenance above is retained,
+and its response fixtures run again through the final Android codecs.
+
+Locally tested APK SHA-256 (synthetic debug signing, not release artifacts):
+
+| APK | SHA-256 |
+| --- | --- |
+| App debug | `c16621d64722ae84e74cc49117b50d9cc71d1924b02ecbe0193440ebd52e7b1b` |
+| App instrumentation | `719d1c6715b9d3edbe697970e1fe4c110fd9dd96717e38cf33878f5a7199a59c` |
+| Foundation instrumentation | `ae7abaf808cc718c851696ef0bb658ada0acf102a639021e6dbbbbcf73001cac` |
+
+Auth/session manager gates, pinned fixtures, provider authentication, playback,
+production Daily Mix and server runtime were not changed. No live synchronization,
+Phase E, actual user data, deployment, public exposure, merge, release or issue
+closure. Physical-device/power-loss/real-migration evidence remains outstanding.
+Exact-commit CI and acceptance-review links are posted after push; no self-acceptance.

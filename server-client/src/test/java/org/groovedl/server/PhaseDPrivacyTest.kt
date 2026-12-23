@@ -19,18 +19,18 @@ class PhaseDPrivacyTest {
         val a=FakePhaseD();val s=MemoryResources();dReady(s);val p=TastePrivacy(a,s,resourceCaps);a.handler={_,_,_->resourceResponse(exported())}
         val local=OwnedRecoveryEvidence(JsonValue.Null)
         val drafts=object:AccountDraftEvidence {override val partition=partitionA;override fun <T> withLease(block:(()->JsonValue)->T)=local.withLease(block)}
-        var delivered=0;p.export(drafts){TastePrivacy.validateExport(ExactJson.parse(it));delivered++};assertEquals(1,delivered)
+        var delivered=0;p.export(exportEvidence(drafts)){TastePrivacy.validateExport(ExactJson.parse(it));delivered++};assertEquals(1,delivered)
         local.replace(ExactJson.obj("archive" to ExactJson.obj("accountToken" to ExactJson.text("synthetic"))))
-        rejected<ProtocolFailure>{p.export(drafts){fail("Sensitive draft delivered")}}
+        rejected<ProtocolFailure>{p.export(exportEvidence(drafts)){fail("Sensitive draft delivered")}}
         a.handler={_,_,_->resourceResponse(JsonValue.Obj(exported().objectFields()+("format_version" to jlong(1))))}
-        rejected<ProtocolFailure>{p.export(drafts){fail()}}
+        rejected<ProtocolFailure>{p.export(exportEvidence(drafts)){fail()}}
     }
     @Test fun staleServerOrDraftAccountNeverDeliversExportAndUnknownHeadersStop() {
         for(change in listOf("auth","draft","header")) {
             val a=FakePhaseD();val s=MemoryResources();dReady(s);val p=TastePrivacy(a,s,resourceCaps);var owner=partitionA
             val drafts=object:AccountDraftEvidence {override val partition get()=owner;override fun <T> withLease(block:(()->JsonValue)->T):T=block{JsonValue.Null}}
             a.handler={_,_,_->when(change){"auth"->{a.active=false;resourceResponse(exported())};"draft"->{owner=owner.copy(account="other");resourceResponse(exported())};else->resourceResponse(exported(),partitionA.copy(generation=deviceB))}}
-            assertTrue(runCatching{p.export(drafts){fail("Stale export delivered")}}.isFailure)
+            assertTrue(runCatching{p.export(exportEvidence(drafts)){fail("Stale export delivered")}}.isFailure)
         }
     }
     @Test fun actualManagedRouteHeadersAreScopedAndPublicFactoryRemainsClosed() {
@@ -62,13 +62,13 @@ class PhaseDPrivacyTest {
         val p=TastePrivacy(access,MemoryResources(),resourceCaps);val order=java.util.Collections.synchronizedList(mutableListOf<String>())
         val pool=java.util.concurrent.Executors.newFixedThreadPool(3)
         try {
-            val export=pool.submit{p.export(drafts){order.add("delivered")}};assertTrue(checked.await(10,java.util.concurrent.TimeUnit.SECONDS))
+            val export=pool.submit{p.export(exportEvidence(drafts)){order.add("delivered")}};assertTrue(checked.await(10,java.util.concurrent.TimeUnit.SECONDS))
             val holder=pool.submit{vault.withRevision(1){held.countDown();check(release.await(10,java.util.concurrent.TimeUnit.SECONDS))}};assertTrue(held.await(10,java.util.concurrent.TimeUnit.SECONDS));resume.countDown()
             val edit=pool.submit{local.replace(ExactJson.obj("accountToken" to ExactJson.text("synthetic")));order.add("edited")}
             try{edit.get(150,java.util.concurrent.TimeUnit.MILLISECONDS);fail("Draft edit crossed export lease")}catch(_:java.util.concurrent.TimeoutException){}
             release.countDown();holder.get(10,java.util.concurrent.TimeUnit.SECONDS);export.get(10,java.util.concurrent.TimeUnit.SECONDS);edit.get(10,java.util.concurrent.TimeUnit.SECONDS)
             assertEquals(listOf("delivered","edited"),order.toList());assertEquals(1L,vault.header().revision)
-            rejected<ProtocolFailure>{p.export(drafts){fail("Sensitive post-edit export")}}
+            rejected<ProtocolFailure>{p.export(exportEvidence(drafts)){fail("Sensitive post-edit export")}}
         }finally{release.countDown();resume.countDown();pool.shutdownNow()}
     }
 

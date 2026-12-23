@@ -9,16 +9,8 @@ class MappingEngine(private val access:ResourceAccess,storage:ResourceStorage,c:
     private fun current(t:PhaseDStorage.Tx,source:MediaRef)=t.value("remote/${source.requireSource().id}")?.let{MediaMapping.parse(it).also{r->need(r.source==source)}}
     fun current(source:MediaRef)=s.tx{current(it,source)}
     fun pending(source:MediaRef):JsonValue?=s.tx{t->pending(t,source)}
-    private fun pending(t:PhaseDStorage.Tx,source:MediaRef):JsonValue?=t.value("pending/${source.requireSource().id}")?.also {v->
-        val f=v.objectFields();need(f.keys==setOf("id","request","provider_epoch","state","attempts")+f.keys.intersect(setOf("due","outcome")))
-        need(!PortableMetadata.sensitive(v));uuid4(f.string("id"));need(MappingIntent.parse(f.required("request")).source==source)
-        need(f.string("state") in setOf("ready","sending","acked","conflict","stopped"));need(f.long("attempts")<=5)
-        textLimit(f.required("provider_epoch"),160)
-        f["due"]?.let{ExactJson.int64(it)}
-        if(f.string("state") in setOf("sending","acked","conflict"))need(f.long("attempts")>0)
-        val outcome=f["outcome"]?.let{MappingOutcome.parse(it,MappingIntent.parse(f.required("request")))}
-        when(f.string("state")){"acked"->need(outcome?.status in setOf("applied","unchanged"));"conflict"->need(outcome?.status=="conflict");"ready","sending"->need(outcome==null)}
-    }
+    private fun pending(t:PhaseDStorage.Tx,source:MediaRef):JsonValue?=t.value("pending/${source.requireSource().id}")?.also{validateMappingPending(it,source)}
+
     fun deliverIfCurrent(source:MediaRef,revision:Long,owner:ReviewedSource,deliver:()->Unit)=owner.withLease{valid->
         s.tx({need(valid())},deliver){t->need(valid()&&(current(t,source)?.revision?:0L)==revision)}
     }
@@ -46,6 +38,18 @@ class MappingEngine(private val access:ResourceAccess,storage:ResourceStorage,c:
             if(previous!=null){val f=previous.objectFields();need(f.string("state") in setOf("acked","conflict","stopped")&&reviewedPending==f.string("id"));t.put("archive/${f.string("id")}",previous)}else need(reviewedPending==null)
             t.put("pending/${intent.source.id}",ExactJson.obj("id" to ExactJson.text(UUID.randomUUID().toString()),"request" to intent.json(),"provider_epoch" to ExactJson.text(providerEpoch),"state" to ExactJson.text("ready"),"attempts" to jlong(0),"due" to jlong(0)))
             t.bump()
+        }
+    }
+    /** Explicitly abandon dispatch, not its evidence. A new assertion needs a journal refresh and review.
+     * In-flight requests may still have committed remotely. Never replay with a new catalogue epoch.
+     */
+    fun archivePending(source:MediaRef,reviewed:JsonValue,owner:ReviewedSource,confirmed:Boolean)=owner.withLease{valid->
+        need(confirmed&&valid());s.tx({need(valid())}){t->
+            val row=pending(t,source)?:throw ResourceStopped();need(StructuralJson.equal(row,reviewed))
+            val f=row.objectFields();need(f.string("state") in setOf("ready","sending"))
+            t.put("archive/${f.string("id")}/abandoned",row)
+            t.put("pending/${source.id}",JsonValue.Obj(f+("state" to ExactJson.text("stopped"))))
+            t.put("needs-pull",jbool(true));t.bump()
         }
     }
     /** After uncertain outcome, explicit review can replay the SAME bytes, never a new base. */
@@ -78,4 +82,15 @@ class MappingEngine(private val access:ResourceAccess,storage:ResourceStorage,c:
             t.put("needs-pull",jbool(true));t.bump() // An acknowledgement NEVER advances cursor.
         }}
     }
+}
+
+internal fun validateMappingPending(v:JsonValue,source:MediaRef) {
+        val f=v.objectFields();need(f.keys==setOf("id","request","provider_epoch","state","attempts")+f.keys.intersect(setOf("due","outcome")))
+        need(!PortableMetadata.sensitive(v));uuid4(f.string("id"));need(MappingIntent.parse(f.required("request")).source==source)
+        need(f.string("state") in setOf("ready","sending","acked","conflict","stopped"));need(f.long("attempts")<=5)
+        textLimit(f.required("provider_epoch"),160)
+        f["due"]?.let{ExactJson.int64(it)}
+        if(f.string("state") in setOf("sending","acked","conflict"))need(f.long("attempts")>0)
+        val outcome=f["outcome"]?.let{MappingOutcome.parse(it,MappingIntent.parse(f.required("request")))}
+        when(f.string("state")){"acked"->need(outcome?.status in setOf("applied","unchanged"));"conflict"->need(outcome?.status=="conflict");"ready","sending"->need(outcome==null)}
 }

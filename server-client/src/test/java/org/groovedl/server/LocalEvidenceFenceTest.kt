@@ -22,7 +22,7 @@ class LocalEvidenceFenceTest {
                 // Retain actual old pending intent and baseline, not only an empty stage.
                 val old=engine(FakeResourceAccess(),store);old.bootstrap(4);old.prepare(Resource.FAVOURITES,approved()){true}
                 val oldBytes=store.data.filterKeys{it.first==partitionA}.mapValues{it.value.toMap()}
-                val g=GenerationRecovery(partitionA,access,store,resourceCaps,local)
+                val g=cRecovery(partitionA,access,store,resourceCaps,local)
                 g.begin(true);g.bootstrap(4);val review=g.review()
                 val frozenBytes=store.data.filterKeys{it.first==partitionA}.mapValues{it.value.toMap()}
                 assertTrue(oldBytes.isNotEmpty())
@@ -99,7 +99,7 @@ class LocalEvidenceFenceTest {
     @Test fun editBeforeLeaseRejectsApprovalAndPreservesExactPendingAndStageEvidence() {
         val store=MemoryResources();val old=engine(FakeResourceAccess(),store);old.bootstrap(4);old.prepare(Resource.FAVOURITES,approved()){true}
         val fresh=partitionA.copy(generation="00000000-0000-4000-8000-000000000099");val access=FakeResourceAccess(fresh)
-        val local=OwnedRecoveryEvidence(ExactJson.text("L1"));val g=GenerationRecovery(partitionA,access,store,resourceCaps,local)
+        val local=OwnedRecoveryEvidence(ExactJson.text("L1"));val g=cRecovery(partitionA,access,store,resourceCaps,local)
         g.begin(true);g.bootstrap(4);val review=g.review();val retained=store.data.mapValues{it.value.toMap()}
         local.replace(ExactJson.text("L2"));rejected<ProtocolFailure>{g.approve(review,true)}
         assertEquals(retained,store.data);assertEquals("L1",review.evidence.string())
