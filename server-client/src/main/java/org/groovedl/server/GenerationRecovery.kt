@@ -11,6 +11,7 @@ class RecoveryReview internal constructor(internal val digest:String,internal va
 class GenerationRecovery(private val old:PartitionKey,private val access:ResourceAccess,private val store:ResourceStorage,
                          private val capabilities:Capabilities,private val localEvidence:RecoveryEvidence=EmptyRecoveryEvidence,private val phaseD:GenerationLocalEvidence?=null) {
     private val fresh=access.partition
+    @Volatile private var stageSeen:String?=null
     init {
         PartitionKey.parse(old.json());PartitionKey.parse(fresh.json())
         need(old.origin==fresh.origin&&old.deployment==fresh.deployment&&old.account==fresh.account&&old.generation!=fresh.generation)
@@ -44,7 +45,7 @@ class GenerationRecovery(private val old:PartitionKey,private val access:Resourc
     }
     fun begin(confirmed:Boolean) {
         need(confirmed)
-        withStageEvidence{read->val local=evidence(read)
+        val stage=withStageEvidence{read->val local=evidence(read)
         freshTx({need(StructuralJson.equal(evidence(read),local))}) {t->
             if(phaseD==null)for(p in listOf(old,fresh))for(r in Resource.entries)need(t.at(p,r).names("phase-d/").isEmpty())
             for(r in Resource.entries)t.at(old,r).put("frozen","1")
@@ -56,13 +57,14 @@ class GenerationRecovery(private val old:PartitionKey,private val access:Resourc
                 if(phaseD!=null){val d=local.objectFields().required("phase_d").objectFields().required("fresh").objectFields();need(array(d.required("ownership")).isEmpty()&&array(d.required("drafts")).isEmpty())}
                 t.put("stage-id",UUID.randomUUID().toString())
             }
-            need(t.get("stage-promoted")==null)
+            need(t.get("stage-promoted")==null);t.get("stage-id")!!
         }}
+        stageSeen=stage
     }
     /** Archive and clear an aborted attempt atomically, retaining all original values. */
     fun restartAborted(confirmed:Boolean) {
         need(confirmed)
-        withStageEvidence{read->val local=evidence(read)
+        val stage=withStageEvidence{read->val local=evidence(read)
         freshTx({need(StructuralJson.equal(evidence(read),local))}) {t->
             need(t.get("stage-aborted")=="1"&&t.get("stage-promoted")==null)
             val id=t.get("stage-id")?:throw ResourceStopped()
@@ -73,12 +75,15 @@ class GenerationRecovery(private val old:PartitionKey,private val access:Resourc
                     need(retained==null||retained==raw);v.put(archive,raw);v.remove(name)
                 }
             }
-            t.put("stage-id",UUID.randomUUID().toString());t.remove("stage-aborted")
+            t.put("stage-id",UUID.randomUUID().toString());t.remove("stage-aborted");t.get("stage-id")!!
         }}
+        stageSeen=stage
     }
     fun bootstrap(maxPages:Int):Boolean {
+        var failedStage=stageSeen
         return try {
-            need(freshTx{it.get("stage-id")!=null&&it.get("stage-promoted")==null&&it.get("stage-aborted")==null})
+            failedStage=freshTx{need(it.get("stage-id")!=null&&it.get("stage-promoted")==null&&it.get("stage-aborted")==null);it.get("stage-id")!!}
+            stageSeen=failedStage
             need(!requiresD||phaseD!=null)
             if(!ResourceEngine(access,store,capabilities).bootstrap(maxPages))return false
             if(phaseD!=null) {
@@ -93,8 +98,10 @@ class GenerationRecovery(private val old:PartitionKey,private val access:Resourc
             }
             true
         }catch(e:Exception){
-            if(e is ResourceReset||e is StaleSession||e is ExplicitActivationRequired) {
-                store.transaction(fresh,Resource.LIBRARY,{it()}){if(it.get("stage-id")!=null)it.put("stage-aborted","1")}
+            if(e is ResourceReset||e is StaleSession||e is ExplicitActivationRequired||e is ServerFailure&&e.status==401||e is ResourceHttpFailure&&e.status==401) {
+                // A late old failure cannot abort a replaced or already-promoted stage.
+                val failed=failedStage
+                if(failed!=null)store.transaction(fresh,Resource.LIBRARY,{it()}){if(it.get("stage-id")==failed&&it.get("stage-promoted")==null)it.put("stage-aborted","1")}
             }
             throw e
         }

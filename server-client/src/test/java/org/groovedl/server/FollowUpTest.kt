@@ -34,7 +34,7 @@ class FollowUpTest {
                 .cookieJar(CookieJar.NO_COOKIES).sslSocketFactory(ssl.socketFactory,trust).build()
             // First demonstrate the real 4.12 behavior with an ordinary repeatable POST body.
             // Then exercise the SDK through the same actual TLS server (no interceptors/fake responses).
-            for(mode in listOf("control","login","register","logout","revoke","revokeOthers","cleanup","me","resourceGET","resourcePOST")) {
+            for(mode in listOf("control","login","register","logout","revoke","revokeOthers","cleanup","me","resourceGET","resourcePOST","mappingGET","historyGET")) {
                 (ssl.serverSocketFactory.createServerSocket(0,5,InetAddress.getByName("127.0.0.1")) as SSLServerSocket).use {server->
                     server.soTimeout=1500
                     val requests=java.util.Collections.synchronizedList(mutableListOf<Pair<String,String>>())
@@ -76,8 +76,8 @@ class FollowUpTest {
                                 "revokeOthers"->api.revokeOthers(token)
                                 "cleanup"->api.clearInactive(token)
                                 "me"->api.me(token)
-                                "resourceGET","resourcePOST"->HttpsServerTransport.synthetic(client).execute(ServerRequest(origin,
-                                    if(mode=="resourceGET")"GET"else"POST",if(mode=="resourceGET")"/api/v1/favourites/changes?after=0"else"/api/v1/favourites/sync",
+                                "resourceGET","resourcePOST","mappingGET","historyGET"->HttpsServerTransport.synthetic(client).execute(ServerRequest(origin,
+                                    if(mode=="resourcePOST")"POST"else"GET",when(mode){"mappingGET"->"/api/v1/media/mappings/changes?after=0";"historyGET"->"/api/v1/history/changes?after=0";"resourceGET"->"/api/v1/favourites/changes?after=0";else->"/api/v1/favourites/sync"},
                                     mapOf("Authorization" to "Bearer "+token.value),if(mode=="resourcePOST")"{\"changes\":[]}".toByteArray()else null,20971520))
                             }
                         }
@@ -92,4 +92,11 @@ class FollowUpTest {
             }
         }finally {pool.shutdownNow();root.deleteRecursively()}
     }
+    @Test fun unpinnedQueryPathsAreRejectedBeforeNetwork() {
+        val transport=HttpsServerTransport();val origin=ServerOrigin.parse("https://example.invalid")
+        for(path in listOf("/api/v1/history/changes?after=-1","/api/v1/history/changes?after=00","/api/v1/history/changes?after=0&after=1","/api/v1/media/mappings/changes?after=0&q=x","/api/v1/login?after=0","/api/v1/history?after=0","/api/v1/media/mappings/changes?after=%30")) {
+            rejected<IllegalArgumentException>{transport.execute(ServerRequest(origin,"GET",path,emptyMap(),null))}
+        }
+    }
+
 }

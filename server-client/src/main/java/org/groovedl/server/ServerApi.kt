@@ -62,7 +62,7 @@ class HttpsServerTransport private constructor(client: OkHttpClient) : ServerTra
     override fun execute(request: ServerRequest): ServerResponse {
         require(request.path.startsWith("/api/v1/") && !request.path.contains('#'))
         require(request.responseLimit in 1..20971520)
-        require(!request.path.contains('?') || Regex("/api/v1/(favourites|profiles|library|songs)(/changes)?\\?after=(0|[1-9][0-9]*)").matches(request.path))
+        require(!request.path.contains('?') || Regex("/api/v1/((favourites|profiles|library|songs)(/changes)?|media/mappings/changes|history/changes)\\?after=(0|[1-9][0-9]*)").matches(request.path))
         val builder = Request.Builder().url(request.origin.value + request.path).tag(ExchangeGuard::class.java, ExchangeGuard())
         request.headers.forEach { (k, v) -> builder.header(k, v) }
         val bytes = request.body ?: if (request.method in setOf("POST", "DELETE", "PUT", "PATCH")) ByteArray(0) else null

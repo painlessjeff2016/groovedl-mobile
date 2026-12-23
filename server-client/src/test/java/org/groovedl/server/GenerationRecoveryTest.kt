@@ -56,4 +56,29 @@ class GenerationRecoveryTest {
         rejected<ProtocolFailure>{g.approve(review,true)}
         g.approve(g.review(),true)
     }
+    @Test fun revokedOrRestoredSessionDuringStagingAbortsWithoutPromotingOrRewritingEvidence() {
+        for(managed in listOf(false,true)) {
+            val store=MemoryResources();val access=FakeResourceAccess(fresh);val recovery=cRecovery(partitionA,access,store,resourceCaps)
+            recovery.begin(true);assertFalse(recovery.bootstrap(1));val before=store.data.mapValues{it.value.toMap()}
+            access.handler={_,_,_->if(managed)throw ServerFailure(401,"unauthorized") else resourceResponse(ExactJson.obj("error" to ExactJson.obj("code" to ExactJson.text("unauthorized"),"message" to ExactJson.text("Synchronization authentication failed."))),fresh,401)}
+            if(managed)rejected<ServerFailure>{recovery.bootstrap(4)}else rejected<ResourceHttpFailure>{recovery.bootstrap(4)}
+            assertEquals("1",store.data.getValue(fresh to Resource.LIBRARY)["stage-aborted"]);assertNull(store.data.getValue(fresh to Resource.LIBRARY)["stage-promoted"])
+            for((scope,rows) in before)for((key,value) in rows)assertEquals(value,store.data.getValue(scope)[key])
+        }
+    }
+
+    @Test fun lateFailedBootstrapCannotAbortReplacedOrPromotedStage() {
+        for(promoted in listOf(false,true)) {
+            val store=MemoryResources();val access=FakeResourceAccess(fresh);val recovery=cRecovery(partitionA,access,store,resourceCaps);recovery.begin(true)
+            val original=store.data.getValue(fresh to Resource.LIBRARY).getValue("stage-id");val replacement=java.util.UUID.randomUUID().toString()
+            access.handler={_,_,_->
+                store.transaction(fresh,Resource.LIBRARY,{it()}){if(promoted)it.put("stage-promoted",original)else it.put("stage-id",replacement)}
+                throw ServerFailure(401,"unauthorized")
+            }
+            rejected<ServerFailure>{recovery.bootstrap(1)}
+            val state=store.data.getValue(fresh to Resource.LIBRARY);assertNull(state["stage-aborted"]);assertEquals(if(promoted)original else replacement,state["stage-id"])
+            if(promoted)assertEquals(original,state["stage-promoted"])
+        }
+    }
+
 }
