@@ -76,7 +76,7 @@ def main():
     command(['openssl','req','-newkey','rsa:2048','-nodes','-keyout',private/'leaf.key','-out',private/'leaf.csr','-subj','/CN=localhost'],'leaf.log')
     (private/'ext').write_text('subjectAltName=DNS:localhost\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n')
     command(['openssl','x509','-req','-in',private/'leaf.csr','-CA',private/'ca.pem','-CAkey',private/'ca.key','-CAcreateserial','-out',private/'leaf.pem','-days','2','-extfile',private/'ext'],'sign.log')
-    fixture=Fixture(private,binary,[18871,18872]);proxies=[];emulator=None
+    fixture=Fixture(private,binary,[18871,18872]+([18873,18874] if args.phase_f else []));proxies=[];emulator=None
     def device(*parts,check=True):
         p=subprocess.run([str(adb),'-s',args.serial,*map(str,parts)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120)
         if check:assert p.returncode==0,'Disposable device command failed'
@@ -96,7 +96,7 @@ def main():
                     assert p.poll() is None and time.monotonic()<deadline,'Held native fixture failed or timed out'
                     time.sleep(.1)
                 seed=json.loads(device('shell','run-as','org.groovedl.android','cat','no_backup/phase-e/'+held+'/state.json'))
-                remote=fixture.command('exists',{'resource':'favourites','user':seed['account'],'key':'tido:track:process' if held=='f-process' else 'restart-track'})['exists']
+                remote=fixture.command('exists',{'resource':'favourites','user':seed['account'],'key':'tido:track:process' if held=='f-process' else 'restart-track','server':2 if held=='f-process' else 0})['exists']
                 expected=held in ['remote-commit','ack-before-pull','pending-state','f-process']
                 assert remote==expected,'Remote commit boundary differs from held seed'
                 manifest.setdefault('process_boundaries',[]).append({'boundary':held,'remote_current_record':remote,'expected':expected})
@@ -113,8 +113,10 @@ def main():
         count=int(re.search(r'OK \((\d+) tests?\)',text).group(1));manifest['categories']['native_method_executions']=manifest['categories'].get('native_method_executions',0)+count
     try:
         fixture.start()
-        for i,port in enumerate([18443,18444]):proxies.append(serve(fixture,port,i,private/'leaf.pem',private/'leaf.key'))
+        for i,port in enumerate([18443,18444]+([18445,18446] if args.phase_f else [])):proxies.append(serve(fixture,port,i,private/'leaf.pem',private/'leaf.key'))
         config={'origin':'https://localhost:18443','otherOrigin':'https://localhost:18444','nonce':fixture.nonce,'password':secrets.token_hex(24),'run':root.name,'ca':(private/'ca.pem').read_text(),'adminToken':fixture.runtimes[0].admin['token']}
+        if args.phase_f:config.update({'fOrigin':'https://localhost:18445','fOtherOrigin':'https://localhost:18446','fAdminToken':fixture.runtimes[2].admin['token']})
+        manifest['fixture_pairs']={'E':[0,1],**({'F':[2,3]} if args.phase_f else {})}
         preflight=urllib.request.Request(config['origin']+'/api/v1/dataset',headers={'X-Phase-E-Client':'host-preflight'})
         with urllib.request.urlopen(preflight,context=ssl.create_default_context(cafile=str(private/'ca.pem')),timeout=10) as response:
             assert response.status==200 and json.load(response)['deployment_id']==fixture.runtimes[0].identity()['deployment']
@@ -135,7 +137,7 @@ def main():
         device('shell','settings','put','system','screen_off_timeout','2147483647')
         device('shell','input','keyevent','KEYCODE_WAKEUP')
         device('shell','wm','dismiss-keyguard')
-        for port in [18443,18444]:device('reverse',f'tcp:{port}',f'tcp:{port}')
+        for port in [18443,18444]+([18445,18446] if args.phase_f else []):device('reverse',f'tcp:{port}',f'tcp:{port}')
         manifest['apk_sha256']={}
         for apk in ['app/build/outputs/apk/debug/app-debug.apk','app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk','server-client/build/outputs/apk/androidTest/debug/server-client-debug-androidTest.apk']:
             manifest['apk_sha256'][apk]=hashlib.sha256((ROOT/apk).read_bytes()).hexdigest()

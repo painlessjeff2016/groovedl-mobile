@@ -14,7 +14,7 @@ import java.io.File
 class PhaseFRestartProbe {
     @Test fun actualProductCommitBeforeAckSurvivesForceStop(){
         val mode=InstrumentationRegistry.getArguments().getString("phaseF");assumeTrue(mode in setOf("seed","verify"))
-        val f=PhaseEFixture();val name="f-process";val a=if(mode=="seed")f.client(name)else f.resume(name)
+        val f=PhaseEFixture(phaseF=true);val name="f-process";val a=if(mode=="seed")f.client(name)else f.resume(name)
         a.use{
             val db=LocalMusicDatabase(a.context);val c=ManualFavourites(db,a.manager,a.resources){a.access};val file=File(a.context.noBackupFilesDir,"state.json")
             if(mode=="seed"){

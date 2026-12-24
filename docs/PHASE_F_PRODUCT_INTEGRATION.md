@@ -138,6 +138,15 @@ Independent review must approve this convention before a coordinated activation.
 
 ## Reproduction and evidence
 
+When F is requested, the runner provisions **separate E and F server pairs**:
+E uses localhost TLS18443/18444 → Rust18871/18872, F uses TLS18445/18446 →
+Rust18873/18874. All four runtimes have separate synthetic DB/deployment roots;
+the same ephemeral trusted CA still validates localhost normally. Test commands
+and process-boundary assertions are explicitly pair-scoped. This prevents E's
+intentional quota/int64 exhaustion from poisoning an unrelated F account setup;
+no quota is cleared, bypassed or weakened. Default E-only operation still uses
+the original pair.
+
 Use the accepted E runner with `--phase-f --pilot-smoke --rust-tests --schema-tests --regressions`
 in addition to its documented explicit disposable SDK/JDK/source/AVD arguments.
 `--phase-f-only` skips E methods for development iteration and is **not** full
@@ -166,6 +175,10 @@ assertion. It now waits for the expected window state without weakening checks.
 A subsequent development run passed all ten product methods and the real
 process verifier, with 579 socket responses schema-validated; final byte-budget
 and bounded-step assertions are included in the exact-head acceptance run.
+The first combined candidate run at bf25347 passed E8, then F correctly received
+429 when registering on E's deliberately exhausted secondary server. The fix
+is suite isolation into separate disposable pairs, not resetting quotas, waiting
+out assertions, mocking a success or modifying accepted handlers.
 No failed or filtered attempt is full acceptance evidence.
 
 The separate `pilot` build has its own application ID and label, manual-only

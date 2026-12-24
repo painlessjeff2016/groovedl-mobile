@@ -21,15 +21,16 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
 /** Instrumentation-only composition: ephemeral CA, fixed local TLS proxy, no release entrypoint. */
-internal class PhaseEFixture {
+internal class PhaseEFixture(private val phaseF:Boolean=false) {
     val base=InstrumentationRegistry.getInstrumentation().targetContext
     private val root=File(base.noBackupFilesDir,"phase-e")
     private val cfg=JSONObject(File(root,"config.json").readText())
-    val origin=ServerOrigin.parse(cfg.getString("origin"));val other=ServerOrigin.parse(cfg.getString("otherOrigin"))
+    val origin=ServerOrigin.parse(cfg.getString(if(phaseF)"fOrigin"else"origin"));val other=ServerOrigin.parse(cfg.getString(if(phaseF)"fOtherOrigin"else"otherOrigin"))
+    private val serverOffset=if(phaseF)2 else 0
     val password=cfg.getString("password")
     init {
         check(InstrumentationRegistry.getArguments().getString("phaseEFixture")=="confirmed")
-        check(origin.value=="https://localhost:18443"&&other.value=="https://localhost:18444")
+        check(origin.value=="https://localhost:"+(18443+serverOffset)&&other.value=="https://localhost:"+(18444+serverOffset))
     }
     val http:OkHttpClient
     val transport:ServerTransport
@@ -45,8 +46,9 @@ internal class PhaseEFixture {
         transport=constructor.newInstance(http)
     }
     fun command(action:String,args:JSONObject=JSONObject()):JSONObject {
+        val payload=JSONObject(args.toString()).put("server",args.optInt("server",0)+serverOffset)
         val r=Request.Builder().url(origin.value+"/_phase_e/"+action).header("X-Phase-E-Nonce",cfg.getString("nonce"))
-            .post(args.toString().toRequestBody("application/json".toMediaType())).build()
+            .post(payload.toString().toRequestBody("application/json".toMediaType())).build()
         http.newCall(r).execute().use{check(it.code==200){"Disposable fixture control failed"};return JSONObject(it.body!!.string())}
     }
     fun context(name:String):Context {
@@ -95,7 +97,7 @@ internal class PhaseEFixture {
         builder.method(method,if(method in setOf("POST","DELETE","PUT")) (body?:"").toRequestBody(if(body==null)null else"application/json".toMediaType())else null)
         http.newCall(builder.build()).execute().use{r->val text=r.body?.string().orEmpty();return Reply(r.code,runCatching{ExactJson.parse(text)}.getOrNull(),text,r.headers.toMultimap())}
     }
-    fun bearerHeaders(partition:PartitionKey):List<Pair<String,String>> = listOf("Authorization" to "Bearer "+cfg.getString("adminToken"),"X-GrooveDL-Deployment" to partition.deployment,"X-GrooveDL-Generation" to partition.generation)
+    fun bearerHeaders(partition:PartitionKey):List<Pair<String,String>> = listOf("Authorization" to "Bearer "+cfg.getString(if(phaseF)"fAdminToken"else"adminToken"),"X-GrooveDL-Deployment" to partition.deployment,"X-GrooveDL-Generation" to partition.generation)
     fun barrier(path:String,action:String,before:Boolean=false):String=command("fault",JSONObject().put("path",path).put("action",action).put("before",before)).getString("id")
     fun waitBarrier(id:String){repeat(300){if(command("barrier",JSONObject().put("id",id)).getBoolean("reached"))return;Thread.sleep(20)};error("Fixture barrier timeout")}
     fun release(id:String){command("release",JSONObject().put("id",id))}

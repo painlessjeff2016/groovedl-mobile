@@ -17,7 +17,7 @@ class PhaseFProductTest {
     private fun row(id:String,title:String="Synthetic favourite")=FavouriteProjection.catalogue(Row("track",id,title,"Fixture artist"))
     private fun adopt(c:ManualFavourites,rows:List<Row>){c.optIn(true);c.database.saveLibrary(LocalMusicDatabase.UNOWNED,"favorites",rows);c.adopt(c.reviewOwnership(),true)}
     @Test fun settingsComponentDrivesIdentityOwnershipPreviewDispatcherAndProjection(){
-        val f=PhaseEFixture();val context=f.context("f-ui-flow");val manager=ServerSessionManager(AndroidServerStorage(context).vault,f.transport)
+        val f=PhaseEFixture(phaseF=true);val context=f.context("f-ui-flow");val manager=ServerSessionManager(AndroidServerStorage(context).vault,f.transport)
         SQLiteResourceStorage(context).use{storage->
             val sync=ManualFavourites(LocalMusicDatabase(context),manager,storage){captured(manager)}
             sync.database.saveLibrary(LocalMusicDatabase.UNOWNED,"favorites",listOf(row("ui:canonical")))
@@ -52,7 +52,7 @@ class PhaseFProductTest {
         }
     }
     @Test fun ownershipDestinationAndQueuedActionCannotFollowAnotherAccount(){
-        val f=PhaseEFixture();f.client("f-ownership-a").use{a->f.client("f-ownership-b").use{b->
+        val f=PhaseEFixture(phaseF=true);f.client("f-ownership-a").use{a->f.client("f-ownership-b").use{b->
             val c=controller(a);c.optIn(true);c.database.saveLibrary(LocalMusicDatabase.UNOWNED,"favorites",listOf(row("bound")))
             val old=c.reviewOwnership();assertNull(old.target)
             a.manager.login(f.origin,b.partition.deployment,true,LoginInput(b.user,f.password,"account changed after review"))
@@ -66,7 +66,7 @@ class PhaseFProductTest {
         }}
     }
     @Test fun largeProductCollectionPreservesAll501OccurrencesAndOriginals(){
-        val f=PhaseEFixture();f.client("f-large").use{a->f.client("f-large-observer",a.user,false).use{b->
+        val f=PhaseEFixture(phaseF=true);f.client("f-large").use{a->f.client("f-large-observer",a.user,false).use{b->
             val c=controller(a);val d=controller(b);adopt(c,List(501){row("large:$it","Unicode é 日本語 $it")});d.optIn(true)
             val original=c.database.snapshot(LocalMusicDatabase.UNOWNED,"library","favorites")!!
             val preview=c.preview(true);assertEquals(501,preview.plan.uploads);c.dispatch(preview,true);c.project(c.preview(true),true)
@@ -83,7 +83,7 @@ class PhaseFProductTest {
         }}
     }
     @Test fun stopAfterCredentialPrecheckBeforeNativeCommitCannotClaimOrSend(){
-        val f=PhaseEFixture();f.client("f-final-stop").use{a->
+        val f=PhaseEFixture(phaseF=true);f.client("f-final-stop").use{a->
             val paused=java.util.concurrent.CountDownLatch(1);val release=java.util.concurrent.CountDownLatch(1);var armed=false
             val access=object:ResourceAccess by a.access {
                 override fun commit(block:()->Unit)=commit({},block)
@@ -96,7 +96,7 @@ class PhaseFProductTest {
         }
     }
     @Test fun nativeChunkedCheckpointAndProjectionRollbackAreLossless(){
-        val f=PhaseEFixture();f.client("f-checkpoint").use{a->
+        val f=PhaseEFixture(phaseF=true);f.client("f-checkpoint").use{a->
             val c=controller(a);c.optIn(true);val scope=c.scope();val before=c.database.syncState(scope)!!
             val large=jsonEncode(jsonObject(before)+("opaque" to JsonValue.Str("é".repeat(1200000))))
             c.database.syncCheckpoint(scope,before,large);c.database.close()
@@ -118,7 +118,7 @@ class PhaseFProductTest {
         }
     }
     @Test fun actualProductUiTwoClientsOwnedProjectionNoEchoAndExplicitRemoval(){
-        val f=PhaseEFixture();f.client("f-product-a").use{a->f.client("f-product-b",a.user,false).use{b->
+        val f=PhaseEFixture(phaseF=true);f.client("f-product-a").use{a->f.client("f-product-b",a.user,false).use{b->
             val c=controller(a);val d=controller(b);adopt(c,listOf(row("radio:Case:opaque").copy(duration=123000,albumId="known:album",artists=listOf(ArtistRef("known:artist","Fixture artist"))),row("second")));d.optIn(true)
             val original=c.database.snapshot(LocalMusicDatabase.UNOWNED,"library","favorites")!!
             val v=c.preview(true);assertEquals(2,v.plan.uploads);c.dispatch(v,true);c.project(c.preview(true),true)
@@ -147,7 +147,7 @@ class PhaseFProductTest {
         }}
     }
     @Test fun stalePreviewConcurrentConflictAndBaselineNeverSilentlyRebases(){
-        val f=PhaseEFixture();f.client("f-race-a").use{a->f.client("f-race-b",a.user,false).use{b->
+        val f=PhaseEFixture(phaseF=true);f.client("f-race-a").use{a->f.client("f-race-b",a.user,false).use{b->
             val c=controller(a);val d=controller(b);adopt(c,listOf(row("shared")));d.optIn(true);c.dispatch(c.preview(true),true);c.project(c.preview(true),true);d.project(d.preview(true),true)
             val stale=c.preview(true);c.database.saveLibrary(c.scope(),"favorites",listOf(row("shared","Local")))
             assertTrue(runCatching{c.project(stale,true)}.isFailure)
@@ -160,7 +160,7 @@ class PhaseFProductTest {
         }}
     }
     @Test fun lostCommitStopAndDurableExplicitRecovery(){
-        val f=PhaseEFixture();f.client("f-recovery").use{a->
+        val f=PhaseEFixture(phaseF=true);f.client("f-recovery").use{a->
             var c=controller(a);adopt(c,listOf(row("lost")));val v=c.preview(true)
             f.barrier("/api/v1/favourites/sync","drop");assertTrue(runCatching{c.dispatch(v,true)}.isFailure)
             assertTrue(f.command("exists",org.json.JSONObject().put("resource","favourites").put("key","tido:track:lost").put("user",a.partition.account)).getBoolean("exists"))
@@ -181,7 +181,7 @@ class PhaseFProductTest {
         }
     }
     @Test fun releaseGateLegacyDuplicatesAndAccountIsolation(){
-        val f=PhaseEFixture();f.client("f-gate").use{a->
+        val f=PhaseEFixture(phaseF=true);f.client("f-gate").use{a->
             var exchanges=0;val c=ManualFavourites(LocalMusicDatabase(a.context),a.manager,a.resources){exchanges++;a.manager.resourceAccess()}
             c.optIn(true);val before=f.command("digest").getString("digest");val v=c.preview(true);assertFalse(v.available);assertEquals(before,f.command("digest").getString("digest"));assertTrue(runCatching{c.dispatch(v,true)}.isFailure);assertEquals(1,exchanges)
             val d=controller(a);adopt(d,listOf(Row("track","unverified","Legacy"),row("duplicate"),row("duplicate")))
@@ -195,7 +195,7 @@ class PhaseFProductTest {
         }
     }
     @Test fun actual401AndGenerationFreezeKeepLocalAndPendingEvidence(){
-        val f=PhaseEFixture();f.client("f-reset").use{a->
+        val f=PhaseEFixture(phaseF=true);f.client("f-reset").use{a->
             val c=controller(a);adopt(c,listOf(row("frozen")));val oldScope=c.scope();c.preview(true)
             f.command("backup");f.command("restore");assertTrue(runCatching{c.preview(true)}.isFailure);assertNull(a.manager.state.identity);assertEquals(1,c.database.library(oldScope,"favorites").size)
             a.manager.login(f.origin,a.partition.deployment,true,LoginInput(a.user,f.password,"fresh activation"));assertFalse(c.optedIn());assertTrue(c.owned().isEmpty());assertEquals(1,c.database.outbox(oldScope).size)
