@@ -315,6 +315,7 @@ class MainActivity : ComponentActivity() {
         libraryLink("artist","Favourite artists","Your discographies, one tap away","artists")
         libraryLink("queue","Playlists","Mixes you’ve saved to keep","saved_playlists")
         libraryLink("album","Saved albums","A collection worth listening to","albums")
+        libraryLink("heart","Account favourites","Explicit server ownership · manual review","server_favorites")
         libraryLink("clock","Recently played","Pick up where you left off","recent")
         body.addView(pill("Local data review",false) {
             val db=app.library.database
@@ -391,7 +392,7 @@ class MainActivity : ComponentActivity() {
         }
     }
     private fun libraryLink(symbol:String,title:String,subtitle:String,key:String) {
-        val row=horizontal().apply { setPadding(0,dp(14),0,dp(14));setOnClickListener { showPage(Page(title,if(key=="saved_playlists")app.playlists.list()else app.library.list(key),section="library",collection=key)) } }
+        val row=horizontal().apply { setPadding(0,dp(14),0,dp(14));setOnClickListener { if(key=="server_favorites"){syncUi.favourites();return@setOnClickListener};showPage(Page(title,if(key=="saved_playlists")app.playlists.list()else app.library.list(key),section="library",collection=key)) } }
         row.addView(ImageView(this).apply { setImageDrawable(PlayerIcon(symbol,accent)) },lp(28,28))
         val text=vertical().apply { setPadding(dp(16),0,dp(8),0);addView(label(title,18,ink,true));addView(label(subtitle,12,muted)) }
         row.addView(text,LinearLayout.LayoutParams(0,-2,1f));row.addView(ImageView(this).apply { setImageDrawable(PlayerIcon("chevron",muted)) },lp(18,18));body.addView(row);divider(body)
@@ -680,14 +681,17 @@ class MainActivity : ComponentActivity() {
             }.show()
         }
     }
+    private val syncUiDelegate=lazy { ServerSyncUi(this,app.synchronization,app.executor) }
+    private val syncUi by syncUiDelegate
     private fun account() {
-        AlertDialog.Builder(this).setTitle("GrooveDL settings").setItems(arrayOf("Import Eclipse account","Audio quality","Open Eclipse website","Sign out",if(app.settings.continuePlaying)"Continue playing: On"else"Continue playing: Off","App updates")) { _,which ->
+        AlertDialog.Builder(this).setTitle("GrooveDL settings").setItems(arrayOf("Import Eclipse account","Audio quality","Open Eclipse website","Sign out",if(app.settings.continuePlaying)"Continue playing: On"else"Continue playing: Off","App updates","Synchronization")) { _,which ->
             when(which) {
                 0->importFile.launch(arrayOf("application/json","text/plain","application/octet-stream"))
                 1->selectQuality()
                 2->try { startActivity(Intent(Intent.ACTION_VIEW,Uri.parse("https://eclipsemusic.app/sign-in"))) }catch(_:Exception){status.text="No browser is available."}
                 4->toggleAutoplay()
                 5->updateUi.settings()
+                6->syncUi.show()
                 3->AlertDialog.Builder(this).setMessage("Sign out of Eclipse on this phone?").setPositiveButton("Sign out") { _,_->
                     controller?.stop();controller?.clearMediaItems();generation++;app.account.clear();status.text="Signed out."
                 }.setNegativeButton("Cancel",null).show()
@@ -785,10 +789,10 @@ class MainActivity : ComponentActivity() {
         handler.postDelayed(this,500)
     } }
     override fun onStart() { super.onStart();handler.post(ticker);if(page.home)refreshDailyMixes() }
-    override fun onStop() { handler.removeCallbacks(ticker);super.onStop() }
+    override fun onStop() { if(syncUiDelegate.isInitialized())syncUi.pause();handler.removeCallbacks(ticker);super.onStop() }
     override fun onResume(){super.onResume();if(::updateUi.isInitialized)updateUi.onResume()}
     override fun onPause(){if(::updateUi.isInitialized)updateUi.onPause();super.onPause()}
-    override fun onDestroy() { lyricsDialog?.dismiss();updateUi.close();generation++;artwork.close();controller?.release();controllerFuture?.cancel(true);super.onDestroy() }
+    override fun onDestroy() { if(syncUiDelegate.isInitialized())syncUi.close();lyricsDialog?.dismiss();updateUi.close();generation++;artwork.close();controller?.release();controllerFuture?.cancel(true);super.onDestroy() }
     private fun <T> work(message:String,action:()->T,done:(T)->Unit) {
         status.text=message;val id=++generation
         app.executor.execute { val result=runCatching(action);runOnUiThread { if(!isDestroyed&&id==generation)result.fold(onSuccess={status.text="";done(it)},onFailure={status.text=if(it is UserError)it.message else "The request failed. Please try again."}) } }

@@ -61,12 +61,87 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
         }
         override fun onUpgrade(db:SQLiteDatabase,oldVersion:Int,newVersion:Int) { throw UserError("Unsupported local database version; no data removed.") }
     }.apply { setWriteAheadLoggingEnabled(true) }
-    private fun <T> transaction(block:(SQLiteDatabase)->T):T = synchronized(lock) {
+    private fun <T> transaction(finalCommit:((()->Unit)->Unit)={it()},block:(SQLiteDatabase)->T):T = synchronized(lock) {
         if(file(context).absolutePath in evidenceLeases.get())throw UserError("Cannot edit local evidence inside its review lease.")
         val db=helper.writableDatabase
         db.beginTransaction()
-        try { val result=block(db);checkpoint("before-commit");db.setTransactionSuccessful();result }
-        finally {db.endTransaction()}
+        var ended=false
+        try { val result=block(db);checkpoint("before-commit");finalCommit { db.setTransactionSuccessful();db.endTransaction();ended=true };result }
+        finally {if(!ended)db.endTransaction()}
+    }
+    fun copyFavourite(source:Pair<LocalRecord,List<LocalEntry>>,entry:String,scope:String,expected:Pair<LocalRecord,List<LocalEntry>>?,state:String?,finalCommit:((()->Unit)->Unit))=transaction(finalCommit){db->
+        if(source.first.scope!=UNOWNED||source.first.collection!="library"||source.first.id !in setOf("favorites","artists","albums"))throw UserError("Unsupported local source; original retained.")
+        val original=find(db,UNOWNED,"library",source.first.id)?.let{it to entries(db,UNOWNED,"library",source.first.id)}
+        val target=find(db,scope,"library","favorites")?.let{it to entries(db,scope,"library","favorites")}
+        if(original!=source||target!=expected||syncRead(db,scope)!=state||scope==UNOWNED||partitionKey(scope)==null)throw UserError("Source or destination changed; review again.")
+        val item=source.second.single{it.id==entry};val row=Row.storageSaved(item.payload);FavouriteProjection.metadata(row)
+        if(target?.second.orEmpty().any{Row.storageSaved(it.payload).key==row.key||it.id==item.id})throw UserError("Destination already contains this favourite; review conflicts explicitly.")
+        write(db,scope,"library","favorites","{}",target?.second.orEmpty()+item)
+    }
+    fun removeFavourite(scope:String,expected:Pair<LocalRecord,List<LocalEntry>>,entry:String,state:String?,finalCommit:((()->Unit)->Unit))=transaction(finalCommit){db->
+        val actual=find(db,scope,"library","favorites")?.let{it to entries(db,scope,"library","favorites")}
+        if(scope==UNOWNED||partitionKey(scope)==null||actual!=expected||syncRead(db,scope)!=state||expected.second.none{it.id==entry})throw UserError("Owned occurrence changed; review again.")
+        write(db,scope,"library","favorites",expected.first.payload,expected.second.filter{it.id!=entry})
+    }
+    fun adoptFavourites(expected:Pair<LocalRecord,List<LocalEntry>>,scope:String,state:String?,finalCommit:((()->Unit)->Unit))=transaction(finalCommit) {db->
+        val source=find(db,UNOWNED,"library","favorites")?.let{it to entries(db,UNOWNED,"library","favorites")}
+        if(source!=expected||syncRead(db,scope)!=state||scope==UNOWNED||partitionKey(scope)==null||find(db,scope,"library","favorites")!=null)throw UserError("Ownership evidence changed; original retained.")
+        write(db,scope,"library","favorites",expected.first.payload,expected.second)
+    }
+    internal fun <T> withFavouriteOwner(scope:String,expected:Pair<LocalRecord,List<LocalEntry>>?,state:String?,block:(()->Boolean)->T):T=transaction {db->
+        val current=find(db,scope,"library","favorites")?.let{it to entries(db,scope,"library","favorites")}
+        if(current!=expected||syncRead(db,scope)!=state)throw UserError("Owned favourites or consent changed; review again.")
+        val path=file(context).absolutePath;evidenceLeases.get().add(path)
+        try{block{true}}finally{evidenceLeases.get().remove(path)}
+    }
+    fun syncSnapshot(scope:String,key:String):Pair<LocalRecord,List<LocalEntry>>?=transaction{db->
+        val size=db.rawQuery("SELECT COALESCE(SUM(length(CAST(payload AS BLOB))+length(id)),0) FROM entries WHERE scope=? AND collection='library' AND document=?",arrayOf(scope,key)).use{it.moveToFirst();it.getLong(0)}
+        if(size>32L*1024*1024)throw FavouriteReviewBudget()
+        find(db,scope,"library",key)?.takeUnless{it.deleted}?.let{it to entries(db,scope,"library",key)}
+    }
+    fun syncCount(scope:String,key:String):Long=synchronized(lock){helper.readableDatabase.rawQuery("SELECT COUNT(*) FROM entries WHERE scope=? AND collection='library' AND document=?",arrayOf(scope,key)).use{it.moveToFirst();it.getLong(0)}}
+    private fun pendingEdit(db:SQLiteDatabase,scope:String,operation:String):PendingEdit?=db.rawQuery("SELECT id,scope,collection,document,revision,payload,deleted FROM outbox WHERE scope=? AND id=?",arrayOf(scope,operation)).use{c->if(!c.moveToFirst())null else PendingEdit(c.getString(0),LocalRecord(c.getString(1),c.getString(2),c.getString(3),c.getLong(4),c.getString(5),c.getInt(6)!=0))}
+    fun operation(scope:String,id:String):PendingEdit?=synchronized(lock){pendingEdit(helper.readableDatabase,scope,id)}
+    fun latestFavouriteOperation(scope:String):PendingEdit?=synchronized(lock){helper.readableDatabase.rawQuery("SELECT id FROM outbox WHERE scope=? AND collection='library' AND document='favorites' ORDER BY sequence DESC LIMIT 1",arrayOf(scope)).use{c->if(c.moveToFirst())pendingEdit(helper.readableDatabase,scope,c.getString(0))else null}}
+    fun syncPartitions():List<Pair<String,PartitionKey>> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT id,origin,deployment,account,generation FROM partitions ORDER BY rowid",null).use{c->buildList{while(c.moveToNext())add(c.getString(0) to PartitionKey(ServerOrigin.parse(c.getString(1)),c.getString(2),c.getString(3),c.getString(4)))}}}
+    // Product checkpoint and projection share B's native transaction; no parallel sync database.
+    private fun syncRead(db:SQLiteDatabase,scope:String):String? {
+        val prefix="phase-f/$scope/"
+        val names=db.rawQuery("SELECT key FROM meta WHERE substr(key,1,?)=?",arrayOf(prefix.length.toString(),prefix)).use{c->buildSet{while(c.moveToNext())add(c.getString(0))}}
+        val stored=meta(db,prefix+"count")?:if(names.isEmpty())return null else throw UserError("Incomplete retained synchronization checkpoint; recovery required.")
+        val count=stored.toIntOrNull()?:throw UserError("Malformed retained synchronization checkpoint.")
+        if(count !in 1..512)throw UserError("Invalid retained synchronization checkpoint.")
+        val expected=setOf(prefix+"count",prefix+"sha256")+(0 until count).map{prefix+"chunk/"+it.toString().padStart(8,'0')}
+        if(names!=expected)throw UserError("Conflicting retained synchronization chunks; recovery required.")
+        val out=java.io.ByteArrayOutputStream()
+        for(i in 0 until count){val encoded=meta(db,prefix+"chunk/"+i.toString().padStart(8,'0'))?:throw UserError("Incomplete retained synchronization checkpoint.");val decoded=java.util.Base64.getDecoder().decode(encoded);if(decoded.isEmpty()||decoded.size>65536||i<count-1&&decoded.size!=65536)throw UserError("Invalid retained checkpoint chunk; original retained.");out.write(decoded)}
+        val raw=out.toByteArray();val digest=MessageDigest.getInstance("SHA-256").digest(raw).joinToString(""){"%02x".format(it)}
+        if(digest!=meta(db,prefix+"sha256"))throw UserError("Retained synchronization checkpoint failed verification.")
+        return Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(raw)).toString()
+    }
+    private fun syncWrite(db:SQLiteDatabase,scope:String,value:String){
+        val raw=value.toByteArray(Charsets.UTF_8);if(raw.isEmpty()||raw.size>32*1024*1024)throw UserError("Checkpoint safety budget exceeded; original data retained.")
+        val prefix="phase-f/$scope/";db.delete("meta","substr(key,1,?)=?",arrayOf(prefix.length.toString(),prefix))
+        val count=(raw.size+65535)/65536
+        for(i in 0 until count)putMeta(db,prefix+"chunk/"+i.toString().padStart(8,'0'),java.util.Base64.getEncoder().encodeToString(raw.copyOfRange(i*65536,minOf(raw.size,(i+1)*65536))))
+        putMeta(db,prefix+"sha256",MessageDigest.getInstance("SHA-256").digest(raw).joinToString(""){"%02x".format(it)})
+        putMeta(db,prefix+"count",count.toString())
+    }
+    fun syncState(scope:String):String?=synchronized(lock){syncRead(helper.readableDatabase,scope)}
+    fun syncCheckpoint(scope:String,expected:String?,value:String)=transaction {db->
+        if(syncRead(db,scope)!=expected)throw UserError("Synchronization state changed; review again.")
+        syncWrite(db,scope,value)
+    }
+    fun syncProject(scope:String,expected:Pair<LocalRecord,List<LocalEntry>>?,state:String?,nextState:String,
+                    rows:List<Row>,finalCommit:((()->Unit)->Unit))=transaction(finalCommit) {db->
+        if(scope==UNOWNED||partitionKey(scope)==null)throw UserError("Choose an owned account first.")
+        val current=find(db,scope,"library","favorites")?.let{it to entries(db,scope,"library","favorites")}
+        if(current!=expected||syncRead(db,scope)!=state)throw UserError("Local favourites changed; review again.")
+        val old=current?.second.orEmpty().groupBy{Row.storageSaved(it.payload).key}.mapValues{java.util.ArrayDeque(it.value)}
+        val next=rows.map{row->val prior=old[row.key]?.pollFirst();LocalEntry(prior?.id?:uuid(),if(prior!=null&&Row.storageSaved(prior.payload)==row)prior.payload else row.storageJson())}
+        // Remote materialization is not a new local edit and must not echo into B outbox.
+        if(next!=current?.second.orEmpty())write(db,scope,"library","favorites","{}",next,enqueue=false)
+        syncWrite(db,scope,nextState)
     }
     fun close()=synchronized(lock){helper.close();handles[file(context).absolutePath]?.remove(helper);Unit}
     init { try{synchronized(lock){migrate();handles.getOrPut(file(context).absolutePath){mutableSetOf()}.add(helper)}}catch(e:Exception){helper.close();throw e} }
@@ -213,7 +288,7 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
     }
     private fun entries(db:SQLiteDatabase,scope:String,collection:String,id:String):List<LocalEntry> = db.rawQuery("SELECT id,payload FROM entries WHERE scope=? AND collection=? AND document=? ORDER BY position",arrayOf(scope,collection,id)).use {c->buildList{while(c.moveToNext())add(LocalEntry(c.getString(0),c.getString(1)))}}
     fun entries(scope:String,collection:String,id:String):List<LocalEntry> = synchronized(lock){entries(helper.readableDatabase,scope,collection,id)}
-    private fun write(db:SQLiteDatabase,scope:String,collection:String,id:String,payload:String,items:List<LocalEntry>?=null,deleted:Boolean=false):LocalRecord {
+    private fun write(db:SQLiteDatabase,scope:String,collection:String,id:String,payload:String,items:List<LocalEntry>?=null,deleted:Boolean=false,enqueue:Boolean=true):LocalRecord {
         // Per-value safety for Android's CursorWindow, not a collection/playlist count cap.
         if(payload.toByteArray(Charsets.UTF_8).size>VALUE_LIMIT || items?.any{it.payload.toByteArray(Charsets.UTF_8).size>VALUE_LIMIT}==true)throw UserError("Unsupported oversized metadata value; original migration source retained for review.")
         if(scope!=UNOWNED && !db.rawQuery("SELECT 1 FROM partitions WHERE id=?",arrayOf(scope)).use{it.moveToFirst()})throw UserError("Unknown local account partition.")
@@ -226,7 +301,7 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
             statement.use {s->items.forEachIndexed {i,e->requireUuid(e.id);s.clearBindings();s.bindString(1,scope);s.bindString(2,collection);s.bindString(3,id);s.bindString(4,e.id);s.bindLong(5,i.toLong());s.bindString(6,e.payload);s.executeInsert()}}
         }
         checkpoint("edit-written")
-        if(scope!=UNOWNED && !(collection=="library"&&id in setOf("queue","recent"))) {
+        if(enqueue && scope!=UNOWNED && !(collection=="library"&&id in setOf("queue","recent"))) {
             val op=uuid()
             db.execSQL("INSERT INTO outbox(id,scope,collection,document,revision,payload,deleted) VALUES(?,?,?,?,?,?,?)",arrayOf<Any>(op,scope,collection,id,revision,payload,if(deleted)1 else 0))
             db.execSQL("INSERT INTO outbox_entries SELECT ?,id,position,payload FROM entries WHERE scope=? AND collection=? AND document=?",arrayOf(op,scope,collection,id))
@@ -284,9 +359,11 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
      * Reads are detached before entering C; no callback reacquires B or credential storage.
      * The transaction stays open until C's native commit/rollback has finished.
      */
-    internal fun <T> withReviewedSource(scope:String,operation:String,
+    internal fun <T> withReviewedSource(scope:String,operation:String,maximumBytes:Long=Long.MAX_VALUE,
         block:(PendingEdit?,List<LocalEntry>,Pair<LocalRecord,List<LocalEntry>>?)->T):T=transaction {db->
-        val op=outbox(scope).singleOrNull{it.id==operation}
+        val op=pendingEdit(db,scope,operation)
+        val size=db.rawQuery("SELECT COALESCE(SUM(length(CAST(e.payload AS BLOB))+length(e.id)),0) FROM outbox_entries e JOIN outbox o ON o.id=e.operation WHERE o.scope=? AND o.id=?",arrayOf(scope,operation)).use{it.moveToFirst();it.getLong(0)}
+        if(size>maximumBytes)throw FavouriteReviewBudget()
         val occurrences=outboxEntries(scope,operation)
         val current=op?.record?.let{r->find(db,scope,r.collection,r.id)?.let{it to entries(db,scope,r.collection,r.id)}}
         val path=file(context).absolutePath

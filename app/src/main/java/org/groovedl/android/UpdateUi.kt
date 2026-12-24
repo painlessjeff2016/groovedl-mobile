@@ -31,6 +31,7 @@ class UpdateUi(private val activity:ComponentActivity,private val app:GrooveAppl
     fun onPause(){resumed=false}
     fun close(){destroyed=true;dialog?.dismiss()}
     fun settings() {
+        if(activity.packageName.endsWith(".pilot")){message("Isolated pilot builds use reviewed manual APK updates. Personal app updates remain separate.");return}
         val options=arrayOf("Check for updates",if(app.updates.automatic)"Automatic checks: On"else"Automatic checks: Off",if(app.updates.previews)"Preview builds: On"else"Preview builds: Off","Install downloaded update","Open GitHub downloads")
         dialog=AlertDialog.Builder(activity).setTitle("App updates · ${app.updates.currentVersion()}").setItems(options){_,which->
             when(which){

@@ -1,0 +1,42 @@
+package org.groovedl.android
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import org.groovedl.server.*
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+
+@RunWith(AndroidJUnit4::class)
+class PhaseFRestartProbe {
+    @Test fun actualProductCommitBeforeAckSurvivesForceStop(){
+        val mode=InstrumentationRegistry.getArguments().getString("phaseF");assumeTrue(mode in setOf("seed","verify"))
+        val f=PhaseEFixture();val name="f-process";val a=if(mode=="seed")f.client(name)else f.resume(name)
+        a.use{
+            val db=LocalMusicDatabase(a.context);val c=ManualFavourites(db,a.manager,a.resources){a.access};val file=File(a.context.noBackupFilesDir,"state.json")
+            if(mode=="seed"){
+                c.optIn(true);db.saveLibrary(LocalMusicDatabase.UNOWNED,"favorites",listOf(FavouriteProjection.catalogue(Row("track","process","Synthetic product process"))))
+                c.adopt(c.reviewOwnership(),true)
+                val v=c.preview(true);val barrier=f.barrier("/api/v1/favourites/sync","hold")
+                file.writeText(JSONObject().put("account",a.partition.account).put("scope",c.scope()).put("barrier",barrier).put("source",db.outbox(c.scope()).single().id).put("occurrence",db.entries(c.scope(),"library","favorites").single().id).toString())
+                Thread{
+                    f.waitBarrier(barrier)
+                    val wire=a.engine.retained(Resource.FAVOURITES).single() as JsonValue.Obj
+                    file.writeText(JSONObject(file.readText()).put("mutation",ExactJson.encode(wire.fields.getValue("mutation"))).toString())
+                    f.pause(a.context)
+                }.apply{isDaemon=true;start()}
+                c.dispatch(v,true);error("Expected host force-stop before product ack")
+            }else{
+                val saved=JSONObject(file.readText());assertEquals(saved.getString("scope"),c.scope());assertTrue(c.optedIn());assertEquals(saved.getString("source"),db.outbox(c.scope()).single().id);assertEquals(saved.getString("occurrence"),db.entries(c.scope(),"library","favorites").single().id)
+                f.release(saved.getString("barrier"));val v=c.preview(true);val wire=v.wires.single() as JsonValue.Obj
+                assertEquals(jsonText("sending"),wire.fields["state"]);eqJson(ExactJson.parse(saved.getString("mutation")),wire.fields.getValue("mutation"))
+                c.recover(v,true);c.resume(c.preview(true),true);c.project(c.preview(true),true)
+                assertEquals(1,c.owned().size);assertEquals(1L,ResourceAdapter(Resource.FAVOURITES,a.access,a.caps).list(0).count)
+                assertEquals(saved.getString("source"),db.outbox(c.scope()).single().id);assertEquals(saved.getString("occurrence"),db.entries(c.scope(),"library","favorites").single().id)
+            };db.close()
+        }
+    }
+}

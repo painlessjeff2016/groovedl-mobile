@@ -10,6 +10,13 @@ android {
         versionName = providers.gradleProperty("groovedlVersionName").orNull ?: "0.1.0-alpha13"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    buildTypes {
+        create("pilot") {
+            initWith(getByName("debug"))
+            applicationIdSuffix=".pilot"
+            matchingFallbacks.add("debug")
+        }
+    }
     signingConfigs {
         getByName("debug") {
             val retainedKey = rootProject.file(".signing/debug.keystore")
@@ -21,7 +28,7 @@ android {
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 dependencies {
-    implementation(project(":server-client")) // Local identity/strict JSON only; no server startup or dispatcher.
+    implementation(project(":server-client")) // Accepted sync engines; product composition keeps live resource access gated.
     implementation("androidx.activity:activity-ktx:1.13.0")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.media3:media3-exoplayer:1.11.1")

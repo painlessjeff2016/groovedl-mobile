@@ -16,15 +16,22 @@ def main():
     parser.add_argument('--skip-build',action='store_true',help='Use already compiled Android APKs; Rust is always pinned/built')
     parser.add_argument('--rust-tests',action='store_true')
     parser.add_argument('--schema-tests',action='store_true')
+    parser.add_argument('--pilot-smoke',action='store_true',help='Install/launch the gated .pilot APK only inside this fresh disposable emulator')
+    parser.add_argument('--phase-f-method',choices=['settingsComponentDrivesIdentityOwnershipPreviewDispatcherAndProjection'],help='Explicit development-only single UI method; not acceptance evidence')
+    parser.add_argument('--phase-f-only',action='store_true',help='Development-only: skip E methods when iterating Phase F; not full acceptance evidence')
+    parser.add_argument('--phase-f',action='store_true',help='Exercise actual Phase F UI/manual dispatcher with synthetic fixture access only')
     parser.add_argument('--regressions',action='store_true',help='Also execute complete A-D native suites')
     args=parser.parse_args()
+    assert not args.phase_f_only or args.phase_f,"--phase-f-only requires --phase-f"
+    assert not args.phase_f_method or args.phase_f_only,"--phase-f-method requires --phase-f-only"
+    assert not args.pilot_smoke or args.phase_f and not args.phase_f_only,"--pilot-smoke requires full --phase-f validation"
     assert args.serial=='emulator-5582' and args.avd=='phase_e_integration','Only the explicitly reserved Phase E fixture target is allowed'
     source=args.server_source.resolve();sdk=args.sdk.resolve();jdk=args.jdk.resolve();adb=sdk/'platform-tools/adb'
     assert run(['git','-C',source,'rev-parse','HEAD']).decode().strip()==PIN
     assert run(['git','-C',source,'status','--porcelain']).strip()==b'','Pinned source must be clean'
     os.umask(0o077)
     root=Path(tempfile.mkdtemp(prefix='phase-e-',dir=ROOT/'.local-build'));print('Private receipts:',root,flush=True)
-    manifest={'server_commit':PIN,'android_commit':run(['git','rev-parse','HEAD'],cwd=ROOT).decode().strip(),'tracked_source_dirty':bool(run(['git','status','--porcelain'],cwd=ROOT)),'categories':{},'cleanup':False}
+    manifest={'server_commit':PIN,'android_commit':run(['git','rev-parse','HEAD'],cwd=ROOT).decode().strip(),'tracked_source_dirty':bool(run(['git','status','--porcelain'],cwd=ROOT)),'categories':{},'cleanup':False,'development_only':args.phase_f_only,'development_method':args.phase_f_method}
     private=root/'private';private.mkdir();atexit.register(lambda:shutil.rmtree(private,ignore_errors=True));exported=private/'source';exported.mkdir()
     archive=run(['git','-C',source,'archive',PIN]);archivefile=private/'source.tar';archivefile.write_bytes(archive)
     with tarfile.open(archivefile) as bundle:bundle.extractall(exported,filter='data')
@@ -55,7 +62,7 @@ def main():
     manifest['rust_toolchain']=run(['rustc','--version']).decode().strip()
     manifest['toolchains']={'python':sys.version.split()[0],'cargo':run(['cargo','--version']).decode().strip(),'java':run([jdk/'bin/java','-version']).decode().strip(),'adb':run([adb,'version']).decode().strip(),'node':run(['node','--version']).decode().strip(),'emulator':(sdk/'emulator/source.properties').read_text().strip(),'system_image':(sdk/'system-images/android-35/default/x86_64/source.properties').read_text().strip()}
     if not args.skip_build:
-        command(['./gradlew',':app:assembleDebug',':app:assembleDebugAndroidTest',':server-client:assembleDebugAndroidTest',':app:testDebugUnitTest',':server-client:testDebugUnitTest',':app:lintDebug',':server-client:lintDebug','--offline','--no-daemon'],'android-build.log')
+        command(['./gradlew',':app:assembleDebug',':app:assembleDebugAndroidTest',':server-client:assembleDebugAndroidTest',':app:testDebugUnitTest',':server-client:testDebugUnitTest',':app:lintDebug',':server-client:lintDebug']+([':app:assemblePilot'] if args.pilot_smoke else [])+['--offline','--no-daemon'],'android-build.log')
     command([args.avdmanager.resolve(),'create','avd','-n',args.avd,'-k','system-images;android-35;default;x86_64','--device','pixel_7'],'avd-create.log',input=b'no\n')
     configfile=Path(env['ANDROID_AVD_HOME'])/(args.avd+'.avd')/'config.ini'
     image=sdk/'system-images/android-35/default/x86_64'
@@ -89,8 +96,8 @@ def main():
                     assert p.poll() is None and time.monotonic()<deadline,'Held native fixture failed or timed out'
                     time.sleep(.1)
                 seed=json.loads(device('shell','run-as','org.groovedl.android','cat','no_backup/phase-e/'+held+'/state.json'))
-                remote=fixture.command('exists',{'resource':'favourites','user':seed['account'],'key':'restart-track'})['exists']
-                expected=held in ['remote-commit','ack-before-pull','pending-state']
+                remote=fixture.command('exists',{'resource':'favourites','user':seed['account'],'key':'tido:track:process' if held=='f-process' else 'restart-track'})['exists']
+                expected=held in ['remote-commit','ack-before-pull','pending-state','f-process']
                 assert remote==expected,'Remote commit boundary differs from held seed'
                 manifest.setdefault('process_boundaries',[]).append({'boundary':held,'remote_current_record':remote,'expected':expected})
                 device('shell','am','force-stop','org.groovedl.android');p.wait(20)
@@ -138,11 +145,24 @@ def main():
         device('shell','run-as','org.groovedl.android','mkdir','-p','no_backup/phase-e')
         copied=subprocess.run([str(adb),'-s',args.serial,'shell','-T',"run-as org.groovedl.android sh -c 'umask 077; cat > no_backup/phase-e/config.json'"],input=(private/'config.json').read_bytes(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
         assert copied.returncode==0,'Private device fixture transfer failed'
-        instrument('PhaseEIntegrationTest',{},'integration.txt')
-        for mode in ['before-local-commit','local-commit','wire-claim','remote-commit','ack-before-pull','pending-state','history-reservation']:
+        assert not args.phase_f_only or args.phase_f
+        if not args.phase_f_only:instrument('PhaseEIntegrationTest',{},'integration.txt')
+        assert not args.phase_f_method or args.phase_f_only
+        if args.phase_f:
+            before=manifest['categories'].get('native_method_executions',0)
+            instrument('PhaseFProductTest'+('#'+args.phase_f_method if args.phase_f_method else ''),{},'phase-f-product.txt')
+            manifest['categories']['phase_f_product_methods']=manifest['categories']['native_method_executions']-before
+            if not args.phase_f_method:
+                screenshot=subprocess.run([str(adb),'-s',args.serial,'exec-out','run-as','org.groovedl.android','cat','no_backup/phase-e/f-product-ui.png'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
+                assert screenshot.returncode==0 and screenshot.stdout.startswith(b'\x89PNG'),'Synthetic product UI evidence missing'
+                (root/'phase-f-product-ui.png').write_bytes(screenshot.stdout)
+                instrument('PhaseFRestartProbe',{'phaseF':'seed'},'phase-f-process-seed.txt',held='f-process')
+                instrument('PhaseFRestartProbe',{'phaseF':'verify'},'phase-f-process-verify.txt')
+                manifest['categories']['phase_f_process_verifiers']=1
+        for mode in ([] if args.phase_f_only else ['before-local-commit','local-commit','wire-claim','remote-commit','ack-before-pull','pending-state','history-reservation']):
             instrument('PhaseEProcessProbe',{'phaseE':'seed','boundary':mode},'process-'+mode+'-seed.txt',held=mode)
             instrument('PhaseEProcessProbe',{'phaseE':'verify','boundary':mode},'process-'+mode+'-verify.txt')
-        manifest['categories']['phase_e_process_verifiers']=7
+        manifest['categories']['phase_e_process_verifiers']=0 if args.phase_f_only else 7
         if args.schema_tests:
             shutil.copyfile(ROOT/'tools/phase_e/validate-network.mjs',exported/'tests/validate-network-e.mjs')
             with (root/'network-schema.log').open('wb') as log:
@@ -151,7 +171,7 @@ def main():
             manifest['categories']['network_schema_validated']=sum(1 for _ in (private/'network.jsonl').open())
         if args.regressions:
             classes=['PhaseCSourceTest','PhaseBCorrectionsTest','LocalPersistenceTest','LocalLibraryUiTest','DailyMixRepositoryTest','SavedPlaylistsTest','FavouriteArtistsStoreTest','FavouriteArtistsUiTest','LyricsUiTest','NowPlayingLayoutTest','MediaBrowserTest','PlaybackStoreTest','QualityExtrasTest','AppUpdatesArchiveTest','PhaseDSourceTest','ProviderFenceTest','PhaseDUiTest','PhaseDDraftEvidenceTest']
-            before=manifest['categories']['native_method_executions']
+            before=manifest['categories'].get('native_method_executions',0)
             instrument(','.join('org.groovedl.android.'+x for x in classes).removeprefix('org.groovedl.android.'),{},'ad-app.txt')
             manifest['categories']['ad_app_methods']=manifest['categories']['native_method_executions']-before
             command([sys.executable,ROOT/'tools/phase_d_process_probes.py','--adb',adb,'--serial',args.serial,'--avd',args.avd,'--confirm-fixture-only'],'ad-process.txt')
@@ -159,6 +179,17 @@ def main():
             foundation=(root/'ad-foundation.txt').read_text();assert 'OK (18 tests)' in foundation and 'FAILURES' not in foundation
             assert '10 successful fresh-process/playback verifications' in (root/'ad-process.txt').read_text()
             manifest['categories']['ad_foundation_methods']=18;manifest['categories']['ad_process_verifiers']=10;manifest['categories']['ad_held_seeds']=6
+        if args.pilot_smoke:
+            assert args.phase_f and not args.phase_f_only,'Pilot smoke is full isolated acceptance only'
+            pilot=ROOT/'app/build/outputs/apk/pilot/app-pilot.apk';assert pilot.is_file()
+            manifest['pilot_apk_sha256']=hashlib.sha256(pilot.read_bytes()).hexdigest()
+            before=sum(fixture.matrix.values());assert b'Success' in device('install',pilot)
+            for _ in range(2):
+                device('shell','am','start','-W','-n','org.groovedl.android.pilot/org.groovedl.android.MainActivity')
+                time.sleep(3)
+                device('shell','am','force-stop','org.groovedl.android.pilot')
+            assert sum(fixture.matrix.values())==before,'Gated pilot launch emitted fixture network traffic'
+            manifest['categories']['gated_pilot_cold_launches']=2
         assert fixture.violations==0 and not fixture.proxy_errors
         manifest['result']='passed'
     finally:

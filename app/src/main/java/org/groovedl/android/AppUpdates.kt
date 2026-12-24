@@ -48,7 +48,7 @@ class AppUpdates(private val context:Context) {
     private val busy=AtomicBoolean(false)
     private val directory=File(context.cacheDir,"updates")
     var automatic:Boolean
-        get()=prefs.getBoolean("automatic",true)
+        get()=!context.packageName.endsWith(".pilot")&&prefs.getBoolean("automatic",true)
         set(value){prefs.edit().putBoolean("automatic",value).apply()}
     var previews:Boolean
         get()=prefs.getBoolean("previews",true)

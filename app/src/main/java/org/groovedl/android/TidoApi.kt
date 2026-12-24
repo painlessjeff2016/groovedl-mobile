@@ -88,7 +88,7 @@ class TidoApi(val store: SessionStore) {
         return json(url.build().toString(), mapOf("X-Eclipse-Access" to accessToken()))
     }
     fun catalog(j: JSONObject, field: String, kind: String, parent: JSONObject? = null): List<Row> = (j.optJSONArray(field)?.objects() ?: emptyList()).mapNotNull {
-        try { Row.catalog(it, kind, parent).also { row -> rows[row.key] = row } } catch (_: Exception) { null }
+        try { FavouriteProjection.catalogue(Row.catalog(it, kind, parent)).also { row -> rows[row.key] = row } } catch (_: Exception) { null }
     }
     fun search(query: String, field: String = "tracks"): List<Row> = catalog(request("search", query), field, when (field) { "artists" -> "artist"; "albums" -> "album"; "playlists" -> "playlist"; else -> "track" })
     fun lyrics(row: Row): LyricsDocument {

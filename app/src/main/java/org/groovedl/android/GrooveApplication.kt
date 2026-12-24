@@ -14,6 +14,7 @@ class GrooveApplication : Application() {
     lateinit var settings: PlaybackSettings; private set
     lateinit var dailyMixes: DailyMixRepository; private set
     val mixExecutor = MoreExecutors.listeningDecorator(Executors.newSingleThreadExecutor())
+    val synchronization:ManualFavourites by lazy { ManualFavourites.production(this) }
     lateinit var api: TidoApi; private set
     val executor = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(4))
     override fun onCreate() {
