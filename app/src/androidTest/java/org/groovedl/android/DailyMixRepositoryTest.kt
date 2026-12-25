@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 @UnstableApi
 @RunWith(AndroidJUnit4::class)
 class DailyMixRepositoryTest {
-    private lateinit var context:Context
+    private lateinit var context:MusicFixtureContext
     private lateinit var library:LibraryStore
     private lateinit var api:TidoApi
     private var day="2027-01-15"
@@ -23,11 +23,16 @@ class DailyMixRepositoryTest {
     private fun repository()=DailyMixRepository(context,library,api,{day},{now})
     // Production uses credential-protected storage; fixtures are kept in the other domain.
     @Before fun setup() {
-        context=InstrumentationRegistry.getInstrumentation().targetContext.createDeviceProtectedStorageContext()
-        clear()
+        context=MusicFixtureContext(InstrumentationRegistry.getInstrumentation().targetContext.createDeviceProtectedStorageContext())
         library=LibraryStore(context);api=TidoApi(SessionStore(context))
     }
-    @After fun clear() { if(::context.isInitialized){resetMusicTestDb(context)};if(::context.isInitialized)for(name in listOf("library","daily_mixes","private_account"))context.deleteSharedPreferences(name) }
+    @After fun clear() {
+        if(::context.isInitialized){
+            // Drain this fixture's asynchronous writes before removing its isolated storage.
+            for(name in listOf("library","daily_mixes","private_account"))context.getSharedPreferences(name,Context.MODE_PRIVATE).edit().clear().commit()
+            context.dispose()
+        }
+    }
     @Test fun favouritesOnlyStarterMixPersistsWithoutCredentials() {
         library.toggle("favorites",first)
         val original=repository().getOrGenerate()
@@ -65,12 +70,29 @@ class DailyMixRepositoryTest {
         assertEquals(listOf(first),repository().getOrGenerate().single().tracks)
     }
     @Test fun newlySkippedTracksAreNotTreatedAsTaste() {
+        assertTrue(repository().cached().isEmpty())
         library.recent(first)
         assertTrue(library.mixRecent(now).isEmpty())
         assertTrue(repository().getOrGenerate().isEmpty())
     }
+    @Test fun anotherFixturesQualifiedHistoryCacheCannotSeedANewSkip() {
+        val previous=MusicFixtureContext(context.baseContext)
+        try{
+            val oldLibrary=LibraryStore(previous);oldLibrary.listened(first,now,30000)
+            val old=DailyMixRepository(previous,oldLibrary,TidoApi(SessionStore(previous)),{day},{now})
+            assertEquals(listOf(first),old.getOrGenerate().single().tracks)
+            library.recent(first)
+            assertTrue(library.mixRecent(now).isEmpty())
+            assertTrue(repository().cached().isEmpty())
+            assertTrue(repository().getOrGenerate().isEmpty())
+            assertEquals(listOf(first),old.cached().single().tracks)
+        }finally{
+            for(name in listOf("library","daily_mixes","private_account"))previous.getSharedPreferences(name,Context.MODE_PRIVATE).edit().clear().commit()
+            previous.dispose()
+        }
+    }
     @Test fun oldRecentPlaysProvideUpgradeSeedsOnly() {
-        context.deleteSharedPreferences("library")
+        context.getSharedPreferences("library",Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("library",Context.MODE_PRIVATE).edit()
             .putString("recent",JSONArray().put(first.json()).toString()).commit()
         resetMusicTestDb(context)
