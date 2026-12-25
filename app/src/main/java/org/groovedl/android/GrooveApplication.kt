@@ -18,7 +18,7 @@ class GrooveApplication : Application() {
     lateinit var api: TidoApi; private set
     val executor = MoreExecutors.listeningDecorator(Executors.newFixedThreadPool(4))
     override fun onCreate() {
-        super.onCreate();updates=AppUpdates(this); account = SessionStore(this); library = LibraryStore(this); api = TidoApi(account)
+        super.onCreate();updates=AppUpdates(this); account = SessionStore(this); library = LibraryStore(this); api = TidoApi(account,packageName!="org.groovedl.android.physicalpilot")
         playback=PlaybackStore(this){library.list("queue")}
         dailyMixes = DailyMixRepository(this,library,api); dailyMixes.warmCatalogue()
         playlists=SavedPlaylists(this);radio=RadioRepository(library,api,dailyMixes);settings=PlaybackSettings(this)

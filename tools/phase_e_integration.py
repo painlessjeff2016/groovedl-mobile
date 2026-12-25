@@ -20,8 +20,12 @@ def main():
     parser.add_argument('--phase-f-method',choices=['settingsComponentDrivesIdentityOwnershipPreviewDispatcherAndProjection','actualConflictsUseServerAndBOwnedKeepLocalLineageSurviveReopen','serverDecisionCrashAndStaleEvidenceRetainOriginals','serverDecisionCannotOverwriteConcurrentBEdit'],help='Explicit development-only single product method; not acceptance evidence')
     parser.add_argument('--phase-f-only',action='store_true',help='Development-only: skip E methods when iterating Phase F; not full acceptance evidence')
     parser.add_argument('--phase-f',action='store_true',help='Exercise actual Phase F UI/manual dispatcher with synthetic fixture access only')
+    parser.add_argument('--phase-g-only',action='store_true',help='Development-only G recovery tests; never full acceptance evidence')
+    parser.add_argument('--phase-g',action='store_true',help='Include G scoped recovery regressions; never authorizes physical devices')
     parser.add_argument('--regressions',action='store_true',help='Also execute complete A-D native suites')
     args=parser.parse_args()
+    assert not args.phase_g_only or args.phase_g and not args.regressions and not args.pilot_smoke,'--phase-g-only requires G without regressions/pilot smoke'
+    assert not args.phase_g or args.phase_f and not args.phase_f_only,'--phase-g requires full --phase-f validation'
     assert not args.phase_f_only or args.phase_f,"--phase-f-only requires --phase-f"
     assert not args.phase_f_method or args.phase_f_only,"--phase-f-method requires --phase-f-only"
     assert not args.pilot_smoke or args.phase_f and not args.phase_f_only,"--pilot-smoke requires full --phase-f validation"
@@ -31,7 +35,7 @@ def main():
     assert run(['git','-C',source,'status','--porcelain']).strip()==b'','Pinned source must be clean'
     os.umask(0o077)
     root=Path(tempfile.mkdtemp(prefix='phase-e-',dir=ROOT/'.local-build'));print('Private receipts:',root,flush=True)
-    manifest={'server_commit':PIN,'android_commit':run(['git','rev-parse','HEAD'],cwd=ROOT).decode().strip(),'tracked_source_dirty':bool(run(['git','status','--porcelain'],cwd=ROOT)),'categories':{},'cleanup':False,'development_only':args.phase_f_only,'development_method':args.phase_f_method}
+    manifest={'server_commit':PIN,'android_commit':run(['git','rev-parse','HEAD'],cwd=ROOT).decode().strip(),'tracked_source_dirty':bool(run(['git','status','--porcelain'],cwd=ROOT)),'categories':{},'cleanup':False,'development_only':args.phase_f_only or args.phase_g_only,'development_method':args.phase_f_method}
     private=root/'private';private.mkdir();atexit.register(lambda:shutil.rmtree(private,ignore_errors=True));exported=private/'source';exported.mkdir()
     archive=run(['git','-C',source,'archive',PIN]);archivefile=private/'source.tar';archivefile.write_bytes(archive)
     with tarfile.open(archivefile) as bundle:bundle.extractall(exported,filter='data')
@@ -148,9 +152,9 @@ def main():
         copied=subprocess.run([str(adb),'-s',args.serial,'shell','-T',"run-as org.groovedl.android sh -c 'umask 077; cat > no_backup/phase-e/config.json'"],input=(private/'config.json').read_bytes(),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
         assert copied.returncode==0,'Private device fixture transfer failed'
         assert not args.phase_f_only or args.phase_f
-        if not args.phase_f_only:instrument('PhaseEIntegrationTest',{},'integration.txt')
+        if not args.phase_f_only and not args.phase_g_only:instrument('PhaseEIntegrationTest',{},'integration.txt')
         assert not args.phase_f_method or args.phase_f_only
-        if args.phase_f:
+        if args.phase_f and not args.phase_g_only:
             before=manifest['categories'].get('native_method_executions',0)
             instrument('PhaseFProductTest'+('#'+args.phase_f_method if args.phase_f_method else ''),{},'phase-f-product.txt')
             manifest['categories']['phase_f_product_methods']=manifest['categories']['native_method_executions']-before
@@ -161,10 +165,14 @@ def main():
                 instrument('PhaseFRestartProbe',{'phaseF':'seed'},'phase-f-process-seed.txt',held='f-process')
                 instrument('PhaseFRestartProbe',{'phaseF':'verify'},'phase-f-process-verify.txt')
                 manifest['categories']['phase_f_process_verifiers']=1
-        for mode in ([] if args.phase_f_only else ['before-local-commit','local-commit','wire-claim','remote-commit','ack-before-pull','pending-state','history-reservation']):
+        if args.phase_g:
+            before=manifest['categories'].get('native_method_executions',0)
+            instrument('PhaseGRecoveryTest',{},'phase-g-recovery.txt')
+            manifest['categories']['phase_g_recovery_methods']=manifest['categories']['native_method_executions']-before
+        for mode in ([] if args.phase_f_only or args.phase_g_only else ['before-local-commit','local-commit','wire-claim','remote-commit','ack-before-pull','pending-state','history-reservation']):
             instrument('PhaseEProcessProbe',{'phaseE':'seed','boundary':mode},'process-'+mode+'-seed.txt',held=mode)
             instrument('PhaseEProcessProbe',{'phaseE':'verify','boundary':mode},'process-'+mode+'-verify.txt')
-        manifest['categories']['phase_e_process_verifiers']=0 if args.phase_f_only else 7
+        manifest['categories']['phase_e_process_verifiers']=0 if args.phase_f_only or args.phase_g_only else 7
         if args.schema_tests:
             shutil.copyfile(ROOT/'tools/phase_e/validate-network.mjs',exported/'tests/validate-network-e.mjs')
             with (root/'network-schema.log').open('wb') as log:
@@ -192,6 +200,30 @@ def main():
                 device('shell','am','force-stop','org.groovedl.android.pilot')
             assert sum(fixture.matrix.values())==before,'Gated pilot launch emitted fixture network traffic'
             manifest['categories']['gated_pilot_cold_launches']=2
+        if args.phase_g and not args.phase_g_only:
+            # This block is reachable only after this runner created/verified its disposable AVD.
+            # Never call the physical runner or relax its emulator rejection.
+            target='org.groovedl.android.physicalpilot';test=target+'.test'
+            apks=[ROOT/'.local-build/phase-g-baseline-artifacts/app-physical-baseline.apk',ROOT/'app/build/outputs/apk/physicalPilot/app-physicalPilot.apk',ROOT/'app/build/outputs/apk/androidTest/physicalPilot/app-physicalPilot-androidTest.apk']
+            assert all(p.is_file() for p in apks),'Build/audit the G baseline and separate target/test pair first'
+            assert device('shell','pm','path',target,check=False).strip()==b'','Fresh G fixture package already exists'
+            assert b'Success' in device('install',apks[0]);assert b'Success' in device('install',apks[2])
+            # Validate the exact multi-user run-as syntax without any credential material.
+            transfer=subprocess.run([str(adb),'-s',args.serial,'shell','-T',"run-as "+target+" --user 0 sh -c 'umask 077; mkdir -p no_backup/phase-g; cat > no_backup/phase-g/transfer-probe'"],input=b'G_SYNTHETIC_TRANSFER',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
+            assert transfer.returncode==0 and device('shell','run-as',target,'--user','0','cat','no_backup/phase-g/transfer-probe')==b'G_SYNTHETIC_TRANSFER'
+            def gtest(klass,mode,name):
+                args2=[adb,'-s',args.serial,'shell','am','instrument','-w','-e','class','org.groovedl.android.'+klass]
+                if mode:args2+=['-e','phaseGUpgrade',mode]
+                args2+=[test+'/androidx.test.runner.AndroidJUnitRunner'];command(args2,name)
+                raw=(root/name).read_text();assert 'OK (1 test)' in raw and 'FAILURES' not in raw
+            gtest('PhaseGUpgradeTest','seed','g-upgrade-seed.txt')
+            device('shell','am','force-stop',target);assert b'Success' in device('install','-r',apks[1])
+            gtest('PhaseGUpgradeTest','verify','g-upgrade-verify.txt');device('shell','am','force-stop',target)
+            gtest('PhaseGUpgradeTest','verify','g-upgrade-reopen.txt');gtest('PhaseGPhysicalGateTest',None,'g-physical-gate.txt')
+            manifest['categories']['g_disposable_upgrade_checks']=4
+            manifest['categories']['g_disposable_run_as_transfer']=1
+            manifest['g_upgrade_artifact_sha256']=[hashlib.sha256(p.read_bytes()).hexdigest() for p in apks]
+            manifest['physical_device']='NOT_RUN'
         assert fixture.violations==0 and not fixture.proxy_errors
         manifest['result']='passed'
     finally:

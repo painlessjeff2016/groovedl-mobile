@@ -1,0 +1,7 @@
+{
+  "rust": "docker.io/library/rust:1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d",
+  "debian": "docker.io/library/debian:bookworm-slim@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c",
+  "server_commit": "24ba7894049c2684775121bd0989be40372f3b49",
+  "browser": "@playwright/test@1.66.1",
+  "lock_sha256": "d79d517f05b50f42767532cce0ceca99c3dd795c5c4d4d3b705c19d1f3f9d0e1"
+}

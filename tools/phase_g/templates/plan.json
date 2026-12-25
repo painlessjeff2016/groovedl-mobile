@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "source_commit": "UNSELECTED",
+  "server_commit": "24ba7894049c2684775121bd0989be40372f3b49",
+  "baseline_source": "1b582ad6eff45bf225bc30da16dad768b5fd8652",
+  "synthetic_only": true,
+  "live_sync_allowed": false,
+  "device": {"serial": "", "user": -1, "isolation": "UNSELECTED", "fingerprint_sha256": "UNSELECTED"},
+  "endpoint": {"origin": "", "deployment": "", "generation": "", "image": "", "normal_tls_go": false, "staging_independently_reviewed": false, "operator_receipt_sha256": ""},
+  "manual_scope": {"favourite_keys": ["tido:track:G_SYNTHETIC_0", "tido:track:G_SYNTHETIC_1"], "accounts": [], "max_seconds": 120},
+  "artifacts": {
+    "baseline": {"path": "", "package": "org.groovedl.android.physicalpilot", "sha256": "", "version": 13, "signer": ""},
+    "target": {"path": "", "package": "org.groovedl.android.physicalpilot", "sha256": "", "version": 13, "signer": ""},
+    "test": {"path": "", "package": "org.groovedl.android.physicalpilot.test", "sha256": "", "version": 0, "signer": ""}
+  }
+}

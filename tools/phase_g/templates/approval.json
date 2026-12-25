@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "source_commit": "UNSELECTED",
+  "plan_sha256": "UNSELECTED",
+  "independent_acceptance": false,
+  "owner_device_endpoint_go": false,
+  "review_url": "UNSELECTED",
+  "expires_at": 0,
+  "actions": []
+}

@@ -1,0 +1,9 @@
+{
+  "name": "phase-g-browser",
+  "version": "1.0.0",
+  "description": "Disposable local verified-HTTPS browser rehearsal, never physical authorization",
+  "license": "ISC",
+  "dependencies": {
+    "@playwright/test": "1.66.1"
+  }
+}

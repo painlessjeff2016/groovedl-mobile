@@ -267,7 +267,7 @@ class ManualFavourites(val database:LocalMusicDatabase,val manager:ServerSession
         status="Confirmed favourites materialized. No echo outbox created."
     }
     private fun decision(v:Preview,key:String,choice:String,access:ResourceAccess,ticket:Long):PendingEdit {
-        val evidence=ExactJson.encode(ExactJson.obj("partition" to ExactJson.obj("origin" to jsonText(v.partition.origin.value),"deployment" to jsonText(v.partition.deployment),"account" to jsonText(v.partition.account),"generation" to jsonText(v.partition.generation)),"review" to jsonText(v.operation),"digest" to jsonText(v.digest),
+        val evidence=ExactJson.encode(ExactJson.obj("archive_version" to JsonValue.Num("2"),"partition" to ExactJson.obj("origin" to jsonText(v.partition.origin.value),"deployment" to jsonText(v.partition.deployment),"account" to jsonText(v.partition.account),"generation" to jsonText(v.partition.generation)),"review" to jsonText(v.operation),"digest" to jsonText(v.digest),
             "local_record" to (v.source?.first?.let{ExactJson.obj("payload" to jsonText(it.payload),"revision" to JsonValue.Num(it.revision.toString()),"deleted" to JsonValue.Bool(it.deleted))}?:JsonValue.Null),"state" to (v.state?.let(::jsonText)?:JsonValue.Null),"remote" to JsonValue.Arr(v.remote.map{it.json()}),"wires" to JsonValue.Arr(v.wires)))
         return database.favouriteDecision(v.scope,v.source,v.state,v.operation,key,choice,evidence){commitB->
             storage.transaction(v.partition,Resource.FAVOURITES,{commitC->access.commit({check(ticket)},{commitB();commitC()})}){validateDecision(v,it)}

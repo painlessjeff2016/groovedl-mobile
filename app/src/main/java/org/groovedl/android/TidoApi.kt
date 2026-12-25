@@ -9,13 +9,13 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-class TidoApi(val store: SessionStore) {
+class TidoApi(val store: SessionStore, private val networkAllowed:Boolean=true) {
     companion object {
         const val ADDON = "com.yourname.tidal.hifi"
         const val VERIFY = "https://eclipsemusic.app/api/auth/mobile/verify"
         const val ACCESS = "https://api.eclipsemusic.app/api/addon-access/token"
     }
-    private val client = OkHttpClient.Builder().connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
+    private val client = OkHttpClient.Builder().addInterceptor { chain -> if(!networkAllowed)throw UserError("This isolated synthetic pilot forbids provider requests.");chain.proceed(chain.request()) }.connectTimeout(15, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build()
     private var access = ""
     private var accessUntil = 0L
     private var verifiedUntil = 0L

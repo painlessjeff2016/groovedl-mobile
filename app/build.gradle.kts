@@ -11,11 +11,21 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
+        create("physicalPilot") {
+            initWith(getByName("debug"))
+            applicationIdSuffix=".physicalpilot"
+            matchingFallbacks.add("debug")
+        }
         create("pilot") {
             initWith(getByName("debug"))
             applicationIdSuffix=".pilot"
             matchingFallbacks.add("debug")
         }
+    }
+    testBuildType = providers.gradleProperty("groovedlTestBuildType").orNull ?: "debug"
+    if(testBuildType=="physicalPilot") {
+        sourceSets.getByName("androidTest").java.setSrcDirs(emptyList<String>())
+        sourceSets.getByName("androidTest").kotlin.setSrcDirs(listOf("src/physicalPilotAndroidTest/java"))
     }
     signingConfigs {
         getByName("debug") {
@@ -26,7 +36,8 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
-kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
+kotlin {
+    compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 dependencies {
     implementation(project(":server-client")) // Accepted sync engines; product composition keeps live resource access gated.
     implementation("androidx.activity:activity-ktx:1.13.0")

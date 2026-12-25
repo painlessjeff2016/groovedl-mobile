@@ -77,3 +77,8 @@ quality remain unsupported; provider playback is unchanged.
 
 Submit decisions on #1/#2/#6 and issue an explicit next-stage handoff. Keep all
 issues open and main/release/readiness/deployment boundaries unchanged meanwhile.
+
+Phase G adds scoped retain-only F evidence review and an isolated physical test
+composition; see [PHASE_G_PILOT.md](PHASE_G_PILOT.md). It does not add normal-app
+recovery UX, retrofit legacy occurrence proofs, enable readiness or authorize
+real data/physical installation. The remaining activation boundaries above stand.

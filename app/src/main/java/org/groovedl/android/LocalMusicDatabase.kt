@@ -110,17 +110,22 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
         if(scope==UNOWNED||partitionKey(scope)==null||choice !in setOf("keep-local","use-server"))throw UserError("Invalid owned decision.")
         val current=find(db,scope,"library","favorites")?.let{it to entries(db,scope,"library","favorites")}
         if(current!=expected||syncRead(db,scope)!=state)throw UserError("Decision source changed.")
+        // Capture immutable lineage under this same B native writer, not before acquiring it.
+        val parent=latestFavouriteOperation(scope)
+        fun proof(items:List<LocalEntry>)=JsonValue.Arr(items.map{ExactJson.obj("id" to jsonText(it.id),"payload" to jsonText(it.payload))})
+        val parentProof=parent?.let{ExactJson.obj("operation" to jsonText(it.id),"revision" to JsonValue.Num(it.record.revision.toString()),"payload" to jsonText(it.record.payload),"deleted" to JsonValue.Bool(it.record.deleted),"entries" to proof(outboxEntries(scope,it.id)))}?:JsonValue.Null
+        val archiveEvidence=jsonEncode(jsonObject(evidence)+mapOf("archive_version" to JsonValue.Num("2"),"decision_key" to jsonText(key),"decision_choice" to jsonText(choice),"source_entries" to proof(current?.second.orEmpty()),"parent_source" to parentProof))
         val index="favourite-decision/$scope/$review/$choice/$key"
         val old=meta(db,index)
         if(old!=null){
             val child=pendingEdit(db,scope,old)?:throw UserError("Decision source missing.")
             val f=jsonObject(child.record.payload)
-            if(sourceBytes(db,"favourite-decision/$scope/$old",f.text("evidence")).toString(Charsets.UTF_8)!=evidence)throw UserError("Immutable decision differs.")
+            if(sourceBytes(db,"favourite-decision/$scope/$old",f.text("evidence")).toString(Charsets.UTF_8)!=archiveEvidence)throw UserError("Immutable decision differs.")
             child
         }else{
-            if(evidence.toByteArray().size>32*1024*1024)throw FavouriteReviewBudget()
-            val parent=latestFavouriteOperation(scope);val id=uuid()
-            val digest=archive(db,"favourite-decision/$scope/$id",evidence.toByteArray()).first
+            if(archiveEvidence.toByteArray().size>32*1024*1024)throw FavouriteReviewBudget()
+            val id=uuid()
+            val digest=archive(db,"favourite-decision/$scope/$id",archiveEvidence.toByteArray()).first
             val payload=jsonEncode(mapOf("parent" to (parent?.id?.let(::jsonText)?:JsonValue.Null),"review" to jsonText(review),"key" to jsonText(key),"choice" to jsonText(choice),"evidence" to jsonText(digest)))
             val revision=expected?.first?.revision?:1L
             db.execSQL("INSERT INTO outbox(id,scope,collection,document,revision,payload,deleted) VALUES(?,?,?,?,?,?,0)",arrayOf<Any>(id,scope,"reconciliation","favorites",revision,payload))
@@ -484,6 +489,55 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
         for((scope,values) in listOf(oldScope to oldValues,freshScope to freshValues)) {
             val drafts=portableDraftSnapshot(db,scope)
             if((drafts as JsonValue.Arr).items.isNotEmpty())values+=ExactJson.obj("portable_drafts" to drafts)
+            val checkpoint=syncRead(db,scope)
+            val children=db.rawQuery("SELECT id FROM outbox WHERE scope=? AND collection='reconciliation' ORDER BY sequence",arrayOf(scope)).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
+            val prefix="favourite-decision/$scope/"
+            val indexes=db.rawQuery("SELECT key,value FROM meta WHERE substr(key,1,?)=?",arrayOf(prefix.length.toString(),prefix)).use{c->buildMap{while(c.moveToNext())put(c.getString(0),c.getString(1))}}
+            if(checkpoint!=null||children.isNotEmpty()||indexes.isNotEmpty()) {
+                val owner=if(scope==oldScope)old else fresh
+                val state=checkpoint?.let{parse(it)}?:throw UserError("Missing product checkpoint; evidence retained.")
+                val sf=(state as? JsonValue.Obj)?.fields?:throw UserError("Malformed product checkpoint.")
+                if(sf["consent"] !is JsonValue.Bool)throw UserError("Product consent needs recovery.")
+                val baseline=(sf["baseline"] as? JsonValue.Arr)?.items.orEmpty()
+                if(sf["baseline"]!=null&&sf["baseline"] !is JsonValue.Arr)throw UserError("Malformed product baseline.")
+                val keys=baseline.map{RemoteRecord.parse(Resource.FAVOURITES,it).key};if(keys.distinct().size!=keys.size)throw UserError("Ambiguous product baseline.")
+                fun operation(id:String):JsonValue {
+                    val op=pendingEdit(db,scope,id)?:throw UserError("Missing owned product parent/source.")
+                    return ExactJson.obj("operation" to jsonText(id),"collection" to jsonText(op.record.collection),"document" to jsonText(op.record.id),"revision" to JsonValue.Num(op.record.revision.toString()),"payload" to parse(op.record.payload),
+                        "entries" to JsonValue.Arr(outboxEntries(scope,id).map{ExactJson.obj("id" to jsonText(it.id),"payload" to parse(it.payload))}))
+                }
+                val decisions=children.map{id->
+                    requireUuid(id);val child=pendingEdit(db,scope,id)!!;if(child.record.id!="favorites")throw UserError("Invalid product document.");val header=jsonObject(child.record.payload)
+                    if(header.keys!=setOf("parent","review","key","choice","evidence")||header.text("choice") !in setOf("use-server","keep-local"))throw UserError("Unsupported product decision.")
+                    requireUuid(header.text("review"));val name=prefix+header.text("review")+"/"+header.text("choice")+"/"+header.text("key")
+                    if(indexes[name]!=id||indexes.values.count{it==id}!=1)throw UserError("Ambiguous product decision index.")
+                    val source="favourite-decision/$scope/$id";val digest=header.text("evidence")
+                    val hashes=db.rawQuery("SELECT digest FROM sources WHERE source=?",arrayOf(source)).use{c->buildList{while(c.moveToNext())add(c.getString(0))}}
+                    if(hashes!=listOf(digest))throw UserError("Missing or ambiguous product archive.")
+                    val bytes=sourceBytes(db,source,digest)
+                    if(MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it)}!=digest)throw UserError("Corrupt product archive; original retained.")
+                    val raw=Charsets.UTF_8.newDecoder().onMalformedInput(java.nio.charset.CodingErrorAction.REPORT).decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+                    val archive=parse(raw);val af=(archive as JsonValue.Obj).fields
+                    if(af["archive_version"]!=JsonValue.Num("2"))throw UserError("Legacy product archive retained frozen; occurrence proof requires explicit audit.")
+                    if(af["decision_key"]!=header["key"]||af["decision_choice"]!=header["choice"])throw UserError("Product decision differs from immutable archive.")
+                    if(!StructuralJson.equal(af["partition"],partitionJson(owner))||af["review"]!=header["review"])throw UserError("Product archive belongs to another review/account/generation.")
+                    fun rawEntries(items:List<LocalEntry>)=JsonValue.Arr(items.map{ExactJson.obj("id" to jsonText(it.id),"payload" to jsonText(it.payload))})
+                    val childEntries=outboxEntries(scope,id)
+                    if(!StructuralJson.equal(af["source_entries"],rawEntries(childEntries)))throw UserError("Legacy or corrupt product occurrence proof; retain frozen for explicit audit.")
+                    val parent=header["parent"]
+                    val parentProof=if(parent is JsonValue.Str){val op=pendingEdit(db,scope,parent.value)?:throw UserError("Missing product parent.");ExactJson.obj("operation" to parent,"revision" to JsonValue.Num(op.record.revision.toString()),"payload" to jsonText(op.record.payload),"deleted" to JsonValue.Bool(op.record.deleted),"entries" to rawEntries(outboxEntries(scope,op.id)))}else JsonValue.Null
+                    if(!StructuralJson.equal(af["parent_source"],parentProof))throw UserError("Missing or corrupt product parent proof.")
+                    if(parent!==JsonValue.Null&&parent !is JsonValue.Str)throw UserError("Invalid product parent.")
+                    if(parent is JsonValue.Str){val op=pendingEdit(db,scope,parent.value)?:throw UserError("Missing product parent.");if(op.record.collection!="library"||op.record.id!="favorites")throw UserError("Invalid product parent kind.")}
+                    val record=af["local_record"]
+                    if(record is JsonValue.Obj&&ExactJson.int64(record.fields.getValue("revision"))!=child.record.revision)throw UserError("Product revision differs from archive.")
+                    ExactJson.obj("child" to operation(id),"parent" to (if(parent is JsonValue.Str)operation(parent.value)else JsonValue.Null),"archive" to archive)
+                }
+                if(indexes.values.toSet()!=children.toSet())throw UserError("Orphaned product decision index.")
+                val current=find(db,scope,"library","favorites")
+                val currentJson=current?.let{ExactJson.obj("revision" to JsonValue.Num(it.revision.toString()),"payload" to parse(it.payload),"deleted" to JsonValue.Bool(it.deleted),"entries" to JsonValue.Arr(entries(db,scope,"library","favorites").map{e->ExactJson.obj("id" to jsonText(e.id),"payload" to parse(e.payload))}))}?:JsonValue.Null
+                values+=ExactJson.obj("phase_f" to ExactJson.obj("checkpoint" to state,"current" to currentJson,"decisions" to JsonValue.Arr(decisions)))
+            }
         }
         val value=ExactJson.obj("old" to JsonValue.Arr(oldValues),"fresh" to JsonValue.Arr(freshValues))
         val path=file(context).absolutePath;evidenceLeases.get().add(path)

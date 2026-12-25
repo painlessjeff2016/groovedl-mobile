@@ -5,6 +5,16 @@ import org.junit.Test
 
 class GenerationRecoveryTest {
     private val fresh=partitionA.copy(generation="00000000-0000-4000-8000-000000000099")
+    @Test fun retainedProductAncestryCannotBeSilentlySkippedByAnotherGeneration() {
+        for(beforeBegin in listOf(true,false)){
+            val store=MemoryResources();val access=FakeResourceAccess(fresh);access.handler={_,_,_->resourceResponse(page(emptyList()),fresh)}
+            val g=cRecovery(partitionA,access,store,resourceCaps)
+            fun mark(){store.transaction(partitionA,Resource.LIBRARY,{it()}){it.put("product-retention-review","G retained prior ancestry")}}
+            if(beforeBegin){mark();val before=store.data.mapValues{it.value.toMap()};rejected<ProtocolFailure>{g.begin(true)};assertEquals(before,store.data)}
+            else{g.begin(true);g.bootstrap(4);mark();rejected<ProtocolFailure>{g.review()};assertNull(store.data.getValue(fresh to Resource.LIBRARY)["stage-promoted"])}
+            assertTrue(access.calls.none{!it.second.contains("/changes?after=")})
+        }
+    }
     @Test fun restoreWithReusedRevisionsStagesFromZeroAndNeedsApproval() {
         val s=MemoryResources();val a=FakeResourceAccess();val old=engine(a,s);old.bootstrap(4);old.prepare(Resource.FAVOURITES,approved()){true}
         a.handler={_,_,_->resourceResponse(page(listOf(fav(rev=15,title="Old"))))};old.pullPage(Resource.FAVOURITES)

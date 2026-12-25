@@ -23,6 +23,12 @@ jobs:
       - run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0'
       - run: ./gradlew :app:assembleDebug :app:assemblePilot :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug --stacktrace
       - run: ./gradlew :server-client:testDebugUnitTest :server-client:lintDebug :server-client:assembleDebugAndroidTest --stacktrace
+      - run: ./gradlew -PgroovedlTestBuildType=physicalPilot :app:assemblePhysicalPilot :app:assemblePhysicalPilotAndroidTest :app:lintPhysicalPilot --stacktrace
+      - run: |
+          git fetch --no-tags origin 1b582ad6eff45bf225bc30da16dad768b5fd8652
+          mkdir -p .local-build
+          python3 tools/phase_g/build_baseline.py --sdk "$ANDROID_HOME" --jdk "$JAVA_HOME" --gradle-user-home "${GRADLE_USER_HOME:-$HOME/.gradle}" --inspection-only
+          python3 tools/phase_g/audit_artifacts.py --build-tools "$ANDROID_HOME/build-tools/36.0.0" --baseline .local-build/phase-g-baseline-artifacts/app-physical-baseline.apk --target app/build/outputs/apk/physicalPilot/app-physicalPilot.apk --test app/build/outputs/apk/androidTest/physicalPilot/app-physicalPilot-androidTest.apk --out .local-build/phase-g-artifact-audit.json
       - run: python3 -m unittest discover -s tools/tests -v
       - uses: actions/upload-artifact@v4
         with:
@@ -33,6 +39,15 @@ jobs:
         with:
           name: groovedl-pilot-ci-ephemeral-key
           path: app/build/outputs/apk/pilot/*.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: groovedl-phase-g-ephemeral-inspection-only
+          path: |
+            app/build/outputs/apk/physicalPilot/*.apk
+            app/build/outputs/apk/androidTest/physicalPilot/*.apk
+            .local-build/phase-g-baseline-artifacts/*
+            .local-build/phase-g-artifact-audit.json
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
