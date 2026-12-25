@@ -176,6 +176,8 @@ class PhaseFProductTest {
             val originalWires=conflicts.associateBy{it.fields().getValue("mutation").fields().getValue("key").str()}
             val beforeOutbox=c.database.outbox(c.scope()).size;val digest=f.command("digest").getString("digest")
             assertTrue(runCatching{c.acceptRemote(review,"tido:track:accept",false)}.isFailure);assertEquals(beforeOutbox,c.database.outbox(c.scope()).size)
+            val altered=review.copy(wires=review.wires.map{w->if(w.fields().getValue("mutation").fields()["key"]==txt("tido:track:accept"))JsonValue.Obj(w.fields()+("state" to txt("acked")))else w})
+            assertTrue(runCatching{c.acceptRemote(altered,"tido:track:accept",true)}.isFailure);assertEquals(beforeOutbox,c.database.outbox(c.scope()).size)
             c.acceptRemote(review,"tido:track:accept",true)
             assertEquals(beforeOutbox+1,c.database.outbox(c.scope()).size);assertEquals("Server accept",c.owned().single{it.id=="accept"}.title);assertEquals(digest,f.command("digest").getString("digest"))
             assertTrue(runCatching{c.acceptRemote(review,"tido:track:accept",true)}.isFailure)

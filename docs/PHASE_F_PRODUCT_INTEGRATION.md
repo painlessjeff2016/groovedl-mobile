@@ -259,3 +259,9 @@ two-client conflict/deletion/child-lineage/replay method subsequently passed
 (70.175 seconds, development-filtered run only). Final exact-commit full-suite
 results are submitted separately on issue #1; partial development runs are not
 acceptance evidence.
+
+The final decision CAS also compares the reviewed wire/remote values with native
+C originals (not just the version/hash). Accept-server archives the native wire
+inside that transaction. A caller-altered preview cannot substitute evidence or
+turn a conflict into an apparent acknowledgement; the new actual-conflict test
+asserts rejection before any B child is committed.

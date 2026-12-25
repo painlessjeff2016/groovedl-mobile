@@ -150,6 +150,8 @@ class ManualFavourites(val database:LocalMusicDatabase,val manager:ServerSession
     /** Local-only decisions must retain C's bootstrap and D staging admission too. */
     private fun validateDecision(v:Preview,t:ResourceTransaction){
         validate(v,t)
+        if(!StructuralJson.equal(JsonValue.Arr(v.wires),JsonValue.Arr(t.names("wire/").map{ExactJson.parse(t.get(it)!!)}))||
+            !StructuralJson.equal(JsonValue.Arr(v.remote.map{it.json()}),JsonValue.Arr(remote(t).map{it.json()})))throw UserError("Reviewed decision evidence differs from retained originals.")
         for(resource in Resource.entries){val feed=t.at(v.partition,resource)
             if(feed.get("bootstrap")!="1"||feed.get("needs-pull")!=null||feed.get("in-flight")!=null||feed.get("frozen")!=null)throw UserError("Complete the current journal review first.")
         }
@@ -306,10 +308,10 @@ class ManualFavourites(val database:LocalMusicDatabase,val manager:ServerSession
         // Archive only this exact conflict; no replacement wire or server mutation is created.
         source.withLease{valid->storage.transaction(v.partition,Resource.FAVOURITES,{commit->access.commit({check(ticket);if(!valid())throw UserError("Source changed.")},commit)}){t->
             validateDecision(v,t)
-            for(w in v.wires){val f=(w as JsonValue.Obj).fields
+            // Archive native evidence, never a caller-owned projection of a wire.
+            for(name in t.names("wire/")){val f=jsonObject(t.get(name)!!)
                 if(f["state"]==jsonText("conflict")&&f["resolved_by"]==null&&(f["mutation"] as JsonValue.Obj).fields["key"]==jsonText(key)){
-                    val op=((f.getValue("intent") as JsonValue.Obj).fields.getValue("operation") as JsonValue.Str).value
-                    t.put("wire/$op",jsonEncode(f+("resolved_by" to jsonText(child.id))))
+                    t.put(name,jsonEncode(f+("resolved_by" to jsonText(child.id))))
                 }
             }
             t.put("phase-f/accepted-server/${child.id}",ExactJson.encode(ExactJson.obj("source_operation" to jsonText(child.id),"key" to jsonText(key),"remote" to r.json(),"review" to jsonText(v.operation))))
