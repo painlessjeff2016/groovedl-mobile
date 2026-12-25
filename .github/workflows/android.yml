@@ -43,6 +43,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: groovedl-phase-g-ephemeral-inspection-only
+          # Only the explicitly listed APK/provenance paths below; no private build contexts or keys.
+          include-hidden-files: true
           path: |
             app/build/outputs/apk/physicalPilot/*.apk
             app/build/outputs/apk/androidTest/physicalPilot/*.apk
