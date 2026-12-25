@@ -103,6 +103,43 @@ class LocalMusicDatabase(private val context:Context, private val checkpoint:(St
     private fun pendingEdit(db:SQLiteDatabase,scope:String,operation:String):PendingEdit?=db.rawQuery("SELECT id,scope,collection,document,revision,payload,deleted FROM outbox WHERE scope=? AND id=?",arrayOf(scope,operation)).use{c->if(!c.moveToFirst())null else PendingEdit(c.getString(0),LocalRecord(c.getString(1),c.getString(2),c.getString(3),c.getLong(4),c.getString(5),c.getInt(6)!=0))}
     fun operation(scope:String,id:String):PendingEdit?=synchronized(lock){pendingEdit(helper.readableDatabase,scope,id)}
     fun latestFavouriteOperation(scope:String):PendingEdit?=synchronized(lock){helper.readableDatabase.rawQuery("SELECT id FROM outbox WHERE scope=? AND collection='library' AND document='favorites' ORDER BY sequence DESC LIMIT 1",arrayOf(scope)).use{c->if(c.moveToFirst())pendingEdit(helper.readableDatabase,scope,c.getString(0))else null}}
+    /** Immutable B-owned child decision. Originals/outbox snapshots are never rewritten.
+     * Durable before C; a crash may leave an auditable unprepared child, never an orphan C source. */
+    internal fun favouriteDecision(scope:String,expected:Pair<LocalRecord,List<LocalEntry>>?,state:String?,
+        review:String,key:String,choice:String,evidence:String,finalCommit:((()->Unit)->Unit)):PendingEdit=transaction(finalCommit){db->
+        if(scope==UNOWNED||partitionKey(scope)==null||choice !in setOf("keep-local","use-server"))throw UserError("Invalid owned decision.")
+        val current=find(db,scope,"library","favorites")?.let{it to entries(db,scope,"library","favorites")}
+        if(current!=expected||syncRead(db,scope)!=state)throw UserError("Decision source changed.")
+        val index="favourite-decision/$scope/$review/$choice/$key"
+        val old=meta(db,index)
+        if(old!=null){
+            val child=pendingEdit(db,scope,old)?:throw UserError("Decision source missing.")
+            val f=jsonObject(child.record.payload)
+            if(sourceBytes(db,"favourite-decision/$scope/$old",f.text("evidence")).toString(Charsets.UTF_8)!=evidence)throw UserError("Immutable decision differs.")
+            child
+        }else{
+            if(evidence.toByteArray().size>32*1024*1024)throw FavouriteReviewBudget()
+            val parent=latestFavouriteOperation(scope);val id=uuid()
+            val digest=archive(db,"favourite-decision/$scope/$id",evidence.toByteArray()).first
+            val payload=jsonEncode(mapOf("parent" to (parent?.id?.let(::jsonText)?:JsonValue.Null),"review" to jsonText(review),"key" to jsonText(key),"choice" to jsonText(choice),"evidence" to jsonText(digest)))
+            val revision=expected?.first?.revision?:1L
+            db.execSQL("INSERT INTO outbox(id,scope,collection,document,revision,payload,deleted) VALUES(?,?,?,?,?,?,0)",arrayOf<Any>(id,scope,"reconciliation","favorites",revision,payload))
+            db.execSQL("INSERT INTO outbox_entries SELECT ?,id,position,payload FROM entries WHERE scope=? AND collection='library' AND document='favorites'",arrayOf(id,scope))
+            putMeta(db,index,id);pendingEdit(db,scope,id)!!
+        }
+    }
+    internal fun decisionSource(scope:String,child:PendingEdit,expected:Pair<LocalRecord,List<LocalEntry>>?,state:String?):ReviewedSource=object:ReviewedSource {
+        override fun <T> withLease(block:(()->Boolean)->T):T=withFavouriteOwner(scope,expected,state){valid->
+            val actual=operation(scope,child.id)
+            if(actual!=child||child.record.scope!=scope||child.record.collection!="reconciliation"||outboxEntries(scope,child.id)!=expected?.second.orEmpty())throw UserError("Owned reconciliation source changed.")
+            val f=jsonObject(child.record.payload)
+            val bytes=sourceBytes("favourite-decision/$scope/${child.id}",f.text("evidence"))
+            if(MessageDigest.getInstance("SHA-256").digest(bytes).joinToString(""){"%02x".format(it)}!=f.text("evidence"))throw UserError("Decision evidence changed.")
+            val parent=(f["parent"] as? JsonValue.Str)?.value
+            if(parent!=null&&operation(scope,parent)==null)throw UserError("Parent source missing.")
+            block(valid)
+        }
+    }
     fun syncPartitions():List<Pair<String,PartitionKey>> = synchronized(lock){helper.readableDatabase.rawQuery("SELECT id,origin,deployment,account,generation FROM partitions ORDER BY rowid",null).use{c->buildList{while(c.moveToNext())add(c.getString(0) to PartitionKey(ServerOrigin.parse(c.getString(1)),c.getString(2),c.getString(3),c.getString(4)))}}}
     // Product checkpoint and projection share B's native transaction; no parallel sync database.
     private fun syncRead(db:SQLiteDatabase,scope:String):String? {

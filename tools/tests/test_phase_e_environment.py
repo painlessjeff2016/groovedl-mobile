@@ -71,3 +71,33 @@ class PhaseEEnvironmentTests(unittest.TestCase):
                 self.assertFalse(f.proxy_errors);self.assertTrue((Path(temp)/'network.jsonl').exists())
             finally:
                 for server in [frontend,backend]:server.shutdown();server.server_close()
+
+    def test_pre_request_hold_releases_and_forwards_exactly_once(self):
+        with tempfile.TemporaryDirectory() as temp:
+            f=Fixture(Path(temp),Path('unused'),[18871,18872]);calls=[];result=[]
+            atomic(f.runtimes[0].db.with_suffix('.dataset'),f'{uuid.uuid4()} {uuid.uuid4()}\n'.encode())
+            class Backend(http.server.BaseHTTPRequestHandler):
+                def log_message(self,*args):pass
+                def do_GET(self):
+                    calls.append(self.path);self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length','2');self.end_headers();self.wfile.write(b'{}')
+            backend=http.server.ThreadingHTTPServer(('127.0.0.1',0),Backend);f.runtimes[0].port=backend.server_port
+            frontend=Server(('127.0.0.1',0),Proxy);frontend.fixture=f;frontend.runtime_index=0
+            for server in [backend,frontend]:threading.Thread(target=server.serve_forever,daemon=True).start()
+            hold=f.command('fault',{'path':'/api/v1/dataset','action':'hold','before':True})['id']
+            def exchange():
+                client=http.client.HTTPConnection('127.0.0.1',frontend.server_port,timeout=5)
+                try:client.request('GET','/api/v1/dataset');response=client.getresponse();result.append((response.status,response.read()))
+                except Exception as e:result.append(type(e).__name__)
+                finally:client.close()
+            worker=threading.Thread(target=exchange);worker.start()
+            try:
+                import time
+                end=time.monotonic()+5
+                while not f.command('barrier',{'id':hold})['reached'] and time.monotonic()<end:time.sleep(.01)
+                self.assertTrue(f.command('barrier',{'id':hold})['reached']);self.assertEqual(calls,[])
+                f.command('release',{'id':hold});worker.join(5)
+                self.assertFalse(worker.is_alive());self.assertEqual(result,[(200,b'{}')]);self.assertEqual(calls,['/api/v1/dataset']);self.assertFalse(f.proxy_errors)
+                self.assertEqual(f.matrix[(0,'GET','/api/v1/dataset',200,'rust')],1)
+            finally:
+                f.command('release',{'id':hold});worker.join(5)
+                for server in [frontend,backend]:server.shutdown();server.server_close()

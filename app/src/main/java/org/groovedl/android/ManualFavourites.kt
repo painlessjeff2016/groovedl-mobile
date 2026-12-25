@@ -147,6 +147,15 @@ class ManualFavourites(val database:LocalMusicDatabase,val manager:ServerSession
         }
     }
     private fun validate(v:Preview,t:ResourceTransaction){if(t.partitionVersion!=v.cVersion||digest(t)!=v.digest||t.get("frozen")!=null)throw UserError("Server evidence changed; review again.")}
+    /** Local-only decisions must retain C's bootstrap and D staging admission too. */
+    private fun validateDecision(v:Preview,t:ResourceTransaction){
+        validate(v,t)
+        for(resource in Resource.entries){val feed=t.at(v.partition,resource)
+            if(feed.get("bootstrap")!="1"||feed.get("needs-pull")!=null||feed.get("in-flight")!=null||feed.get("frozen")!=null)throw UserError("Complete the current journal review first.")
+        }
+        val library=t.at(v.partition,Resource.LIBRARY);val stage=library.get("stage-id")
+        if(library.get("stage-aborted")!=null||stage!=null&&library.get("stage-promoted")!=stage)throw UserError("Dataset recovery remains blocked.")
+    }
     /** B owner precedes C and credential backing fence. No network in this scope. */
     private fun <T> owner(v:Preview,access:ResourceAccess,block:(ReviewedSource)->T):T {
         val op=database.latestFavouriteOperation(v.scope)
@@ -230,9 +239,11 @@ class ManualFavourites(val database:LocalMusicDatabase,val manager:ServerSession
         // Materialization is a second explicit review, because sends may encounter remote CAS changes.
         status="Dispatch finished. Reviewed step: ${uploads.size} of ${v.plan.uploads} upload changes. Refresh to review remaining local work and outcomes."
     }
-    fun project(v:Preview,confirmed:Boolean)=single {ticket->
+    fun project(v:Preview,confirmed:Boolean)=single {ticket->materialize(v,confirmed,ticket)}
+    private fun materialize(v:Preview,confirmed:Boolean,ticket:Long){
         if(!confirmed||!v.available||!optedIn()||identity().partition!=v.partition||v.epoch!=ticket||v.plan.uploads>0)throw UserError("Review downloads separately after pending uploads.")
-        if(v.wires.any{(it as JsonValue.Obj).fields["state"]!=jsonText("acked")&&(it.fields["resolved_by"]==null)})throw UserError("Resolve retained work before projection.")
+        val changed=v.plan.changes.map{it.key}.toSet()
+        if(v.wires.any{val f=(it as JsonValue.Obj).fields;f["state"]!=jsonText("acked")&&f["resolved_by"]==null&&((f["mutation"] as JsonValue.Obj).fields["key"] as JsonValue.Str).value in changed})throw UserError("Resolve retained work for these keys before projection.")
         val access=access(ticket);if(access.partition!=v.partition)throw StaleSession()
         val rows=v.source?.second.orEmpty().map{Row.storageSaved(it.payload)}.toMutableList()
         for(c in v.plan.changes.filter{!it.upload}){val index=rows.indexOfFirst{runCatching{FavouriteProjection.key(it)==c.key}.getOrDefault(false)}
@@ -241,7 +252,7 @@ class ManualFavourites(val database:LocalMusicDatabase,val manager:ServerSession
         // Advance only entries whose values were actually reconciled. A blocked conflict must
         // never become an apparently clean base on the next preview.
         for(remote in v.remote) {
-            if(remote.quarantined)continue
+            if(remote.quarantined||v.wires.any{val f=(it as JsonValue.Obj).fields;f["state"]!=jsonText("acked")&&f["resolved_by"]==null&&(f["mutation"] as JsonValue.Obj).fields["key"]==jsonText(remote.key)})continue
             val local=rows.singleOrNull{runCatching{FavouriteProjection.key(it)==remote.key}.getOrDefault(false)}
             if(remote.deleted){if(local==null&&remote.key in baseline)baseline[remote.key]=remote}
             else if(local!=null&&runCatching{FavouriteProjection.row(remote);StructuralJson.equal(FavouriteProjection.metadata(local),remote.metadata)}.getOrDefault(false))baseline[remote.key]=remote
@@ -253,35 +264,64 @@ class ManualFavourites(val database:LocalMusicDatabase,val manager:ServerSession
         }
         status="Confirmed favourites materialized. No echo outbox created."
     }
-    fun reconcile(v:Preview,key:String,keepLocal:Boolean,confirmed:Boolean)=single {ticket->
-        if(!confirmed||!optedIn()||identity().partition!=v.partition||v.epoch!=ticket)throw UserError("Fresh exact conflict review required.")
-        val access=access(ticket);val r=v.remote.singleOrNull{it.key==key}?:throw UserError("Refresh the current server entry first.")
+    private fun decision(v:Preview,key:String,choice:String,access:ResourceAccess,ticket:Long):PendingEdit {
+        val evidence=ExactJson.encode(ExactJson.obj("partition" to ExactJson.obj("origin" to jsonText(v.partition.origin.value),"deployment" to jsonText(v.partition.deployment),"account" to jsonText(v.partition.account),"generation" to jsonText(v.partition.generation)),"review" to jsonText(v.operation),"digest" to jsonText(v.digest),
+            "local_record" to (v.source?.first?.let{ExactJson.obj("payload" to jsonText(it.payload),"revision" to JsonValue.Num(it.revision.toString()),"deleted" to JsonValue.Bool(it.deleted))}?:JsonValue.Null),"state" to (v.state?.let(::jsonText)?:JsonValue.Null),"remote" to JsonValue.Arr(v.remote.map{it.json()}),"wires" to JsonValue.Arr(v.wires)))
+        return database.favouriteDecision(v.scope,v.source,v.state,v.operation,key,choice,evidence){commitB->
+            storage.transaction(v.partition,Resource.FAVOURITES,{commitC->access.commit({check(ticket)},{commitB();commitC()})}){validateDecision(v,it)}
+        }
+    }
+    private fun conflictReview(v:Preview,key:String,confirmed:Boolean,ticket:Long):RemoteRecord {
+        if(!confirmed||!v.available||!optedIn()||identity().partition!=v.partition||v.epoch!=ticket)throw UserError("Fresh exact conflict review required.")
+        val r=v.remote.singleOrNull{it.key==key}?:throw UserError("Refresh the current server entry first.")
         if(r.quarantined)throw UserError("Quarantine remains blocked.")
         if(!r.deleted)FavouriteProjection.row(r)
+        val locals=v.source?.second.orEmpty().map{Row.storageSaved(it.payload)}.filter{runCatching{FavouriteProjection.key(it)==key}.getOrDefault(false)}
+        if(locals.size>1)throw UserError("Duplicate owned identities remain retained and blocked.")
+        locals.singleOrNull()?.let{FavouriteProjection.metadata(it)}
+        val unresolved=v.wires.filter{val f=(it as JsonValue.Obj).fields;f["state"]!=jsonText("acked")&&f["resolved_by"]==null&&((f["mutation"] as JsonValue.Obj).fields["key"]==jsonText(key))}
+        if(unresolved.size>1||unresolved.any{(it as JsonValue.Obj).fields["state"]!=jsonText("conflict")})throw UserError("Pending or uncertain request requires explicit recovery first.")
+        return r
+    }
+    fun reconcile(v:Preview,key:String,keepLocal:Boolean,confirmed:Boolean)=single {ticket->
+        if(!keepLocal)throw UserError("Use the separately reviewed server-value action.")
+        val r=conflictReview(v,key,confirmed,ticket);val access=access(ticket)
         val local=v.source?.second.orEmpty().map{Row.storageSaved(it.payload)}.singleOrNull{runCatching{FavouriteProjection.key(it)==key}.getOrDefault(false)}
-        val op=database.latestFavouriteOperation(v.scope)?:throw UserError("Explicit owned edit required.")
-        val source=ReviewedResourceSource.review(database,v.scope,op.id,32L*1024*1024)
-        if(!source.matches(v.source)||state(v.scope)!=v.state)throw UserError("Owned source changed.")
-        val deleted=if(keepLocal)local==null else r.deleted
-        val metadata=if(deleted)ExactJson.obj()else if(keepLocal)FavouriteProjection.metadata(local!!)else r.metadata
-        val intent=ApprovedResourceIntent(uuid(),op.record.revision,key,r.kind,deleted,metadata,uuid())
+        val child=decision(v,key,"keep-local",access,ticket)
+        val source=database.decisionSource(v.scope,child,v.source,v.state)
+        // One stable C operation per immutable B child; no invented UUID-only lineage.
+        val intent=ApprovedResourceIntent(child.id,child.record.revision,key,r.kind,local==null,local?.let{FavouriteProjection.metadata(it)}?:ExactJson.obj(),child.id)
         val reviewed=reviewedStorage(v)
-        source.withLease{valid->reviewed.transaction(v.partition,Resource.FAVOURITES,{commit->access.commit({check(ticket);if(!valid())throw UserError("Source changed.")},commit)}){t->
-            validate(v,t);t.put("phase-f/reconciliation/${intent.operation}",ExactJson.encode(ExactJson.obj("source_operation" to jsonText(op.id),"review" to jsonText(v.operation),"digest" to jsonText(v.digest),"intent" to intent.json())))
-        }}
+        source.withLease{valid->reviewed.transaction(v.partition,Resource.FAVOURITES,{commit->access.commit({check(ticket);if(!valid())throw UserError("Source changed.")},commit)}){validateDecision(v,it)}}
         val engine=ResourceEngine(access,reviewed,manager.discover(v.partition.origin).capabilities)
         val previous=v.wires.singleOrNull{val f=(it as JsonValue.Obj).fields;f["state"]==jsonText("conflict")&&f["resolved_by"]==null&&((f["mutation"] as JsonValue.Obj).fields["key"]==jsonText(key))}
         if(previous!=null)engine.reconcile(Resource.FAVOURITES,(((previous as JsonValue.Obj).fields.getValue("intent") as JsonValue.Obj).fields.getValue("operation") as JsonValue.Str).value,intent,r.json(),true,source)
         else engine.prepare(Resource.FAVOURITES,intent,source,r.json())
-        status="Reviewed reconciliation prepared. Refresh, review exact pending bytes and resume manually."
+        status="Reviewed B-owned reconciliation prepared. Refresh and resume exact pending bytes manually."
     }
-    fun acceptRemote(v:Preview,key:String,confirmed:Boolean) {
-        if(!confirmed)throw UserError("Explicit replacement review required.")
-        val r=v.remote.singleOrNull{it.key==key}?:throw UserError("Refresh first.")
-        if(r.quarantined)throw UserError("Quarantine remains blocked.")
-        if(!r.deleted)FavouriteProjection.row(r)
+    fun acceptRemote(v:Preview,key:String,confirmed:Boolean)=single {ticket->
+        val r=conflictReview(v,key,confirmed,ticket);val access=access(ticket)
+        val child=decision(v,key,"use-server",access,ticket)
+        val source=database.decisionSource(v.scope,child,v.source,v.state)
+        // Archive only this exact conflict; no replacement wire or server mutation is created.
+        source.withLease{valid->storage.transaction(v.partition,Resource.FAVOURITES,{commit->access.commit({check(ticket);if(!valid())throw UserError("Source changed.")},commit)}){t->
+            validateDecision(v,t)
+            for(w in v.wires){val f=(w as JsonValue.Obj).fields
+                if(f["state"]==jsonText("conflict")&&f["resolved_by"]==null&&(f["mutation"] as JsonValue.Obj).fields["key"]==jsonText(key)){
+                    val op=((f.getValue("intent") as JsonValue.Obj).fields.getValue("operation") as JsonValue.Str).value
+                    t.put("wire/$op",jsonEncode(f+("resolved_by" to jsonText(child.id))))
+                }
+            }
+            t.put("phase-f/accepted-server/${child.id}",ExactJson.encode(ExactJson.obj("source_operation" to jsonText(child.id),"key" to jsonText(key),"remote" to r.json(),"review" to jsonText(v.operation))))
+        }}
+        // Crash between C decision and B projection leaves both original evidence and a durable
+        // decision. A fresh explicit server review completes projection; no implicit startup work.
+        val current=storage.transaction(v.partition,Resource.FAVOURITES,{commit->access.commit({check(ticket)},commit)}){t->
+            if(t.partitionVersion!=Math.addExact(v.cVersion,1)||t.get("remote/$key")?.let{!StructuralJson.equal(ExactJson.parse(it),r.json())}!=false)throw UserError("Server evidence changed after decision; review again.")
+            v.copy(cVersion=t.partitionVersion,digest=digest(t),wires=t.names("wire/").map{ExactJson.parse(t.get(it)!!)})
+        }
         val local=v.source?.second.orEmpty().map{Row.storageSaved(it.payload)}.singleOrNull{runCatching{FavouriteProjection.key(it)==key}.getOrDefault(false)}
-        project(v.copy(plan=FavouriteProjection.Plan(listOf(FavouriteProjection.Change(key,local,r,false,r.deleted)),v.plan.blocked,v.plan.retained)),true)
+        materialize(current.copy(plan=FavouriteProjection.Plan(listOf(FavouriteProjection.Change(key,local,r,false,r.deleted)),v.plan.blocked,v.plan.retained)),true,ticket)
     }
     fun resume(v:Preview,confirmed:Boolean)=single {ticket->
         if(!confirmed||!optedIn()||identity().partition!=v.partition||v.epoch!=ticket)throw UserError("Current exact retry review required.")

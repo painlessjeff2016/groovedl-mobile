@@ -65,8 +65,8 @@ class ServerSyncUi(private val activity:Activity,private val sync:ManualFavourit
         if(sync.manager.state.identity==null)button(body,"Complete local disconnect"){disconnect()}
         preview?.let{v->
             body.addView(label("Exact preview · ${v.operation}\nOwned local: ${v.plan.retained}\nUpload changes: ${v.plan.uploads}\nDownload changes: ${v.plan.downloads}\nExplicit removals: ${v.plan.removals}\nBlocked: ${v.plan.blocked.size}\nRetained intents: ${v.wires.size}\n${v.plan.blocked.distinct().joinToString("\n")}\nOther resources have no product dispatcher. Accepted C bootstrap reads four journals; writes are favourites only."))
-            val states=v.wires.map{((it as JsonValue.Obj).fields["state"] as JsonValue.Str).value}
-            body.addView(label("Pending: ${states.count{it=="ready"}} · Unknown: ${states.count{it=="sending"}} · Conflicts: ${states.count{it=="conflict"}} · Stopped: ${states.count{it=="stopped"}}"))
+            val states=v.wires.filter{(it as JsonValue.Obj).fields["resolved_by"]==null}.map{((it as JsonValue.Obj).fields["state"] as JsonValue.Str).value}
+            body.addView(label("Pending: ${states.count{it=="ready"}} · Unknown: ${states.count{it=="sending"}} · Conflicts: ${states.count{it=="conflict"}} · Stopped: ${states.count{it=="stopped"}} · Resolved evidence: ${v.wires.count{(it as JsonValue.Obj).fields["resolved_by"]!=null}}"))
             if(v.available){
                 button(body,"Inspect exact changes and conflicts"){details(v,0)}
                 button(body,"Confirm manual upload"){confirm("${destination()}\nNext ${minOf(v.plan.uploads,sync.maximumUploadsPerStep)} of ${v.plan.uploads} exact upload changes; remaining local work stays retained; ${v.plan.removals} total planned removals. No automatic conflict overwrite."){work{sync.dispatch(v,true);preview=null}}}
@@ -83,16 +83,18 @@ class ServerSyncUi(private val activity:Activity,private val sync:ManualFavourit
         for(key in entries.drop(start).take(20)){
             val r=v.remote.singleOrNull{it.key==key};val change=v.plan.changes.singleOrNull{it.key==key}
             body.addView(label("$key\n${if(r?.quarantined==true)"Quarantine — blocked"else if(r?.deleted==true)"Server tombstone"else if(change==null)"Unchanged or conflict — retained"else if(change.upload)if(key in v.plan.changes.filter{it.upload}.take(sync.maximumUploadsPerStep).map{it.key})"Upload in this step"else"Retained for later manual step"else"Download"}${if(change?.deleted==true)" · removal"else""}"))
-            val local=v.source?.second.orEmpty().map{Row.storageSaved(it.payload)}.singleOrNull{runCatching{FavouriteProjection.key(it)==key}.getOrDefault(false)}
+            val locals=v.source?.second.orEmpty().map{Row.storageSaved(it.payload)}.filter{runCatching{FavouriteProjection.key(it)==key}.getOrDefault(false)}
+            val local=locals.singleOrNull()
             val serverTitle=r?.let{runCatching{FavouriteProjection.row(it).title}.getOrNull()}
             body.addView(label("Local: ${local?.title?:"absent"}\nServer: ${serverTitle?:"absent, tombstone or unsupported"}\nServer revision: ${r?.revision?:0}"))
-            if(r!=null&&!r.quarantined){
+            val unresolved=v.wires.map{(it as JsonValue.Obj).fields}.filter{it["state"]!=jsonText("acked")&&it["resolved_by"]==null&&(it["mutation"] as JsonValue.Obj).fields["key"]==jsonText(key)}
+            if(locals.size<=1&&(local==null||runCatching{FavouriteProjection.metadata(local)}.isSuccess)&&r!=null&&!r.quarantined&&(r.deleted||runCatching{FavouriteProjection.row(r)}.isSuccess)&&unresolved.size<=1&&unresolved.all{it["state"]==jsonText("conflict")}){
                 button(body,"Keep owned local value: $key"){confirm("${destination()}\nExplicitly reconcile this key against the exact displayed server revision ${r.revision}? Deletion remains deletion; no send until manual resume."){work{sync.reconcile(v,key,true,true);preview=null}}}
-                button(body,"Use server value: $key"){confirm("${destination()}\nReplace/remove this account-owned value at server revision ${r.revision}? Original local/outbox evidence remains retained. Unresolved requests block replacement."){work{sync.acceptRemote(v,key,true);preview=null}}}
+                button(body,"Use server value: $key"){confirm("${destination()}\nReplace/remove this account-owned value at server revision ${r.revision}? Original local/outbox evidence remains retained. The exact conflicted request and original evidence will be retained with your decision. Pending or uncertain requests require recovery first."){work{sync.acceptRemote(v,key,true);preview=null}}}
             }
         }
         val pending=v.wires.map{(it as JsonValue.Obj).fields}
-        for(f in pending){val mutation=(f["mutation"] as JsonValue.Obj).fields;body.addView(label("Retained ${(f["state"] as JsonValue.Str).value}: ${(mutation["key"] as JsonValue.Str).value} · deletion=${mutation["deleted"]}"))}
+        for(f in pending){val mutation=(f["mutation"] as JsonValue.Obj).fields;body.addView(label("${if(f["resolved_by"]!=null)"Resolved · original evidence retained"else "Retained "+(f["state"] as JsonValue.Str).value}: ${(mutation["key"] as JsonValue.Str).value} · deletion=${mutation["deleted"]}"))}
         if(start+20<entries.size)button(body,"Next 20 reviewed entries"){details(v,page+1)}
         if(page>0)button(body,"Previous reviewed entries"){details(v,page-1)}
         open("Favourites review",body)

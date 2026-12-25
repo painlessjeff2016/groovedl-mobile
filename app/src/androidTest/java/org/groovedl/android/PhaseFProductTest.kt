@@ -159,6 +159,103 @@ class PhaseFProductTest {
             c.database.close();d.database.close()
         }}
     }
+    @Test fun actualConflictsUseServerAndBOwnedKeepLocalLineageSurviveReopen(){
+        val f=PhaseEFixture(phaseF=true);f.client("f-decisions-a").use{a->f.client("f-decisions-b",a.user,false).use{b->
+            var c=controller(a);val d=controller(b);val ids=listOf("accept","tombstone","keep","keep-delete")
+            adopt(c,ids.map{row(it,"Base $it")});d.optIn(true);c.dispatch(c.preview(true),true);c.project(c.preview(true),true);d.project(d.preview(true),true)
+            val originals=c.database.syncSnapshot(LocalMusicDatabase.UNOWNED,"favorites")!!
+            c.database.saveLibrary(c.scope(),"favorites",ids.filter{it!="keep-delete"}.map{row(it,"Local $it")})
+            val parent=c.database.latestFavouriteOperation(c.scope())!!;val parentEntries=c.database.outboxEntries(c.scope(),parent.id)
+            val upload=c.preview(true);val hold=f.barrier("/api/v1/favourites/sync","hold",before=true);val pool=Executors.newSingleThreadExecutor()
+            try{val sending=pool.submit<Throwable?>{try{c.dispatch(upload,true);null}catch(e:Throwable){e}};f.waitBarrier(hold)
+                d.database.saveLibrary(d.scope(),"favorites",ids.filter{it!="tombstone"}.map{row(it,"Server $it")});d.dispatch(d.preview(true),true);d.project(d.preview(true),true)
+                f.release(hold);assertNull(sending.get(30,TimeUnit.SECONDS))
+            }finally{f.release(hold);pool.shutdownNow()}
+            var review=c.preview(true)
+            val conflicts=review.wires.filter{it.fields()["state"]==txt("conflict")};assertEquals(4,conflicts.size)
+            val originalWires=conflicts.associateBy{it.fields().getValue("mutation").fields().getValue("key").str()}
+            val beforeOutbox=c.database.outbox(c.scope()).size;val digest=f.command("digest").getString("digest")
+            assertTrue(runCatching{c.acceptRemote(review,"tido:track:accept",false)}.isFailure);assertEquals(beforeOutbox,c.database.outbox(c.scope()).size)
+            c.acceptRemote(review,"tido:track:accept",true)
+            assertEquals(beforeOutbox+1,c.database.outbox(c.scope()).size);assertEquals("Server accept",c.owned().single{it.id=="accept"}.title);assertEquals(digest,f.command("digest").getString("digest"))
+            assertTrue(runCatching{c.acceptRemote(review,"tido:track:accept",true)}.isFailure)
+            c.database.close();c=controller(a);review=c.preview(true)
+            assertEquals(3,review.wires.count{it.fields()["state"]==txt("conflict")&&it.fields()["resolved_by"]==null})
+            c.acceptRemote(review,"tido:track:tombstone",true);assertFalse(c.owned().any{it.id=="tombstone"})
+            for(id in listOf("keep","keep-delete")){
+                review=c.preview(true);val childEntries=review.source!!.second;c.reconcile(review,"tido:track:$id",true,true)
+                val child=c.database.outbox(c.scope()).last{it.record.collection=="reconciliation"}
+                assertEquals(parent.id,jsonObject(child.record.payload).text("parent"));assertEquals("keep-local",jsonObject(child.record.payload).text("choice"))
+                assertEquals(childEntries,c.database.outboxEntries(c.scope(),child.id));assertNull(c.database.operation(LocalMusicDatabase.UNOWNED,child.id))
+                val wires=c.preview(false).wires;val fresh=wires.single{it.fields().getValue("intent").fields()["operation"]==txt(child.id)}
+                assertEquals(txt(child.id),fresh.fields().getValue("intent").fields()["source_operation"]);assertEquals(id=="keep-delete",(fresh.fields().getValue("mutation").fields()["deleted"] as JsonValue.Bool).value)
+                a.resources.transaction(a.partition,Resource.FAVOURITES,{it()}){t->assertEquals(child.id,t.get("source/${child.id}/tido:track:$id"))}
+                c.database.close();c=controller(a)
+                if(id=="keep"){
+                    f.barrier("/api/v1/favourites/sync","drop");assertTrue(runCatching{c.resume(c.preview(true),true)}.isFailure)
+                    val retry=c.preview(false).wires.single{it.fields().getValue("intent").fields()["operation"]==txt(child.id)}
+                    eqJson(fresh.fields().getValue("intent"),retry.fields().getValue("intent"));eqJson(fresh.fields().getValue("mutation"),retry.fields().getValue("mutation"))
+                    c.database.close();c=controller(a);Thread.sleep(15000)
+                }
+                runCatching{c.resume(c.preview(true),true)}
+                val ack=c.preview(true).wires.single{it.fields().getValue("intent").fields()["operation"]==txt(child.id)};assertEquals(txt("acked"),ack.fields()["state"])
+                c.project(c.preview(true),true)
+            }
+            val final=c.preview(true);assertTrue(final.wires.all{it.fields()["state"]==txt("acked")||it.fields()["resolved_by"]!=null})
+            for((key,wire) in originalWires){val retained=final.wires.single{it.fields().getValue("intent")==wire.fields().getValue("intent")};eqJson(wire,JsonValue.Obj(retained.fields()-"resolved_by"));assertNotNull(retained.fields()["resolved_by"])
+                val child=c.database.operation(c.scope(),retained.fields().getValue("resolved_by").str())!!;assertEquals(key,jsonObject(child.record.payload).text("key"))}
+            assertEquals(parent,c.database.operation(c.scope(),parent.id));assertEquals(parentEntries,c.database.outboxEntries(c.scope(),parent.id));assertEquals(originals,c.database.syncSnapshot(LocalMusicDatabase.UNOWNED,"favorites"))
+            d.project(d.preview(true),true);assertEquals("Local keep",d.owned().single{it.id=="keep"}.title);assertFalse(d.owned().any{it.id=="keep-delete"})
+            val retainedScope=c.scope();val stale=c.preview(true)
+            f.client("f-decision-other").use{other->a.manager.login(f.origin,other.partition.deployment,true,LoginInput(other.user,f.password,"decision account switch"));assertTrue(runCatching{c.acceptRemote(stale,"tido:track:accept",true)}.isFailure);assertTrue(runCatching{c.reconcile(stale,"tido:track:accept",true,true)}.isFailure);assertTrue(c.database.outbox(c.scope()).isEmpty());assertTrue(c.database.outbox(retainedScope).any{it.record.collection=="reconciliation"})}
+            c.database.close();d.database.close()
+        }}
+    }
+    @Test fun serverDecisionCrashAndStaleEvidenceRetainOriginals(){
+        val f=PhaseEFixture(phaseF=true);f.client("f-decision-crash").use{a->f.client("f-decision-remote",a.user,false).use{b->
+            var c=controller(a);val d=controller(b);adopt(c,listOf(row("decision","Base")));d.optIn(true);c.dispatch(c.preview(true),true);c.project(c.preview(true),true);d.project(d.preview(true),true)
+            c.database.saveLibrary(c.scope(),"favorites",listOf(row("decision","Local")));d.database.saveLibrary(d.scope(),"favorites",listOf(row("decision","Server")));d.dispatch(d.preview(true),true);d.project(d.preview(true),true)
+            c.database.saveLibrary(c.scope(),"favorites",listOf(row("decision","Local"),row("decision","Ambiguous duplicate")))
+            val duplicates=c.preview(true);val duplicateCount=c.database.outbox(c.scope()).size
+            assertTrue(runCatching{c.acceptRemote(duplicates,"tido:track:decision",true)}.isFailure);assertTrue(runCatching{c.reconcile(duplicates,"tido:track:decision",true,true)}.isFailure);assertEquals(duplicateCount,c.database.outbox(c.scope()).size)
+            c.database.saveLibrary(c.scope(),"favorites",listOf(row("decision","Local")))
+            val stale=c.preview(true);c.database.saveLibrary(c.scope(),"favorites",listOf(row("decision","New local")))
+            val count=c.database.outbox(c.scope()).size;assertTrue(runCatching{c.acceptRemote(stale,"tido:track:decision",true)}.isFailure);assertTrue(runCatching{c.reconcile(stale,"tido:track:decision",true,true)}.isFailure);assertEquals(count,c.database.outbox(c.scope()).size)
+            val remoteStale=c.preview(true);d.database.saveLibrary(d.scope(),"favorites",listOf(row("decision","New server")));d.dispatch(d.preview(true),true);d.project(d.preview(true),true);a.bootstrap()
+            assertTrue(runCatching{c.acceptRemote(remoteStale,"tido:track:decision",true)}.isFailure);assertEquals(count,c.database.outbox(c.scope()).size)
+            a.resources.transaction(a.partition,Resource.LIBRARY,{it()}){it.put("stage-aborted","synthetic retained recovery")}
+            val staged=c.preview(false);assertTrue(runCatching{c.acceptRemote(staged,"tido:track:decision",true)}.isFailure);assertEquals(count,c.database.outbox(c.scope()).size)
+            a.resources.transaction(a.partition,Resource.LIBRARY,{it()}){it.remove("stage-aborted")}
+            val stop=c.preview(true);c.stop();assertTrue(runCatching{c.acceptRemote(stop,"tido:track:decision",true)}.isFailure)
+            c.database.close();val crash=java.util.concurrent.atomic.AtomicBoolean(true)
+            val db=LocalMusicDatabase(a.context){point->if(point=="before-commit"&&crash.get()&&a.resources.transaction(a.partition,Resource.FAVOURITES,{it()}){it.names("phase-f/accepted-server/").isNotEmpty()}){crash.set(false);throw java.io.IOException("Synthetic decision/projection crash")}}
+            c=ManualFavourites(db,a.manager,a.resources){captured(a.manager)};val review=c.preview(true)
+            assertTrue(runCatching{c.acceptRemote(review,"tido:track:decision",true)}.isFailure);assertEquals("New local",c.owned().single().title)
+            val decisions=c.database.outbox(c.scope()).filter{it.record.collection=="reconciliation"};assertEquals(1,decisions.size)
+            val evidence=jsonObject(decisions.single().record.payload);assertTrue(c.database.sourceBytes("favourite-decision/${c.scope()}/${decisions.single().id}",evidence.text("evidence")).isNotEmpty())
+            c.database.close();c=controller(a);val remoteDigest=f.command("digest").getString("digest");c.acceptRemote(c.preview(true),"tido:track:decision",true);assertEquals("New server",c.owned().single().title);assertEquals(remoteDigest,f.command("digest").getString("digest"));assertEquals(1,c.database.outbox(c.scope()).count{it.record.collection=="library"&&it.id==evidence.text("parent")})
+            c.database.close();d.database.close()
+        }}
+    }
+    @Test fun serverDecisionCannotOverwriteConcurrentBEdit(){
+        val f=PhaseEFixture(phaseF=true);f.client("f-decision-concurrent").use{a->
+            val plain=controller(a);adopt(plain,listOf(row("fenced","Server")));plain.dispatch(plain.preview(true),true);plain.project(plain.preview(true),true)
+            plain.database.saveLibrary(plain.scope(),"favorites",listOf(row("fenced","Reviewed local")));plain.database.close()
+            val paused=java.util.concurrent.CountDownLatch(1);val release=java.util.concurrent.CountDownLatch(1);var armed=false;val commits=java.util.concurrent.atomic.AtomicInteger()
+            val access=object:ResourceAccess by a.access{
+                override fun commit(block:()->Unit)=commit({},block)
+                override fun commit(afterWait:()->Unit,block:()->Unit)=a.access.commit({afterWait();if(armed&&commits.incrementAndGet()==3){paused.countDown();assertTrue(release.await(15,TimeUnit.SECONDS))}},block)
+            }
+            val c=ManualFavourites(LocalMusicDatabase(a.context),a.manager,a.resources){access};val review=c.preview(true);armed=true
+            val pool=Executors.newSingleThreadExecutor()
+            try{val future=pool.submit<Throwable?>{try{c.acceptRemote(review,"tido:track:fenced",true);null}catch(e:Throwable){e}}
+                assertTrue(paused.await(15,TimeUnit.SECONDS))
+                c.database.saveLibrary(c.scope(),"favorites",listOf(row("fenced","Concurrent local")));release.countDown();assertNotNull(future.get(15,TimeUnit.SECONDS))
+                assertEquals("Concurrent local",c.owned().single().title);assertEquals(1,c.database.outbox(c.scope()).count{it.record.collection=="reconciliation"})
+                a.resources.transaction(a.partition,Resource.FAVOURITES,{it()}){assertEquals(1,it.names("phase-f/accepted-server/").size)}
+            }finally{release.countDown();pool.shutdownNow();c.database.close()}
+        }
+    }
     @Test fun lostCommitStopAndDurableExplicitRecovery(){
         val f=PhaseEFixture(phaseF=true);f.client("f-recovery").use{a->
             var c=controller(a);adopt(c,listOf(row("lost")));val v=c.preview(true)

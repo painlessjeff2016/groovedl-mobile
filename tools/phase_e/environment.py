@@ -204,7 +204,8 @@ class Proxy(http.server.BaseHTTPRequestHandler):
             fault=state.fault if state.fault and state.fault['path']==path and index==int(state.fault.get('server',0)) else None
             if fault:state.fault=None
         if fault and fault.get('before',False):
-            self.fault_response(fault);return
+            if fault['action']=='hold':self.wait_hold(fault)
+            else:self.fault_response(fault);return
         c=http.client.HTTPConnection('127.0.0.1',state.runtimes[index].port,timeout=60)
         try:
             c.putrequest(self.command,self.path,skip_host=True,skip_accept_encoding=True)
@@ -229,6 +230,14 @@ class Proxy(http.server.BaseHTTPRequestHandler):
                 else:raise RuntimeError('Fixture barrier timed out')
             else:self.fault_response(fault);return
         self.reply(status,raw,header_fields)
+    def wait_hold(self,fault):
+        state=self.server.fixture
+        with state.lock:state.markers[fault['id']]['reached']=True
+        for _ in range(1200):
+            with state.lock:release=state.markers[fault['id']]['release']
+            if release:return
+            time.sleep(.05)
+        raise RuntimeError('Fixture barrier timed out')
     def fault_response(self,fault):
         state=self.server.fixture
         with state.lock:state.markers[fault['id']]['reached']=True;state.matrix[(self.server.runtime_index,self.command,self.path.split('?')[0],0,'injected-'+fault['action'])]+=1

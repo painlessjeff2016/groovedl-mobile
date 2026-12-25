@@ -17,7 +17,7 @@ def main():
     parser.add_argument('--rust-tests',action='store_true')
     parser.add_argument('--schema-tests',action='store_true')
     parser.add_argument('--pilot-smoke',action='store_true',help='Install/launch the gated .pilot APK only inside this fresh disposable emulator')
-    parser.add_argument('--phase-f-method',choices=['settingsComponentDrivesIdentityOwnershipPreviewDispatcherAndProjection'],help='Explicit development-only single UI method; not acceptance evidence')
+    parser.add_argument('--phase-f-method',choices=['settingsComponentDrivesIdentityOwnershipPreviewDispatcherAndProjection','actualConflictsUseServerAndBOwnedKeepLocalLineageSurviveReopen','serverDecisionCrashAndStaleEvidenceRetainOriginals','serverDecisionCannotOverwriteConcurrentBEdit'],help='Explicit development-only single product method; not acceptance evidence')
     parser.add_argument('--phase-f-only',action='store_true',help='Development-only: skip E methods when iterating Phase F; not full acceptance evidence')
     parser.add_argument('--phase-f',action='store_true',help='Exercise actual Phase F UI/manual dispatcher with synthetic fixture access only')
     parser.add_argument('--regressions',action='store_true',help='Also execute complete A-D native suites')

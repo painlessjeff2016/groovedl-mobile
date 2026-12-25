@@ -203,3 +203,59 @@ projection and actual429 cooldown UI, plus cold pilot launches and native probes
 
 [Separate activation proposal](PHASE_F_ACTIVATION_PROPOSAL.md) is submitted for
 review only. No proposed capability or resource-access factory is implemented.
+
+## F1/F2 correction — explicit decisions and B-owned lineage
+
+Each confirmed key-level decision first commits an immutable B outbox child with
+collection `reconciliation`, current native occurrence snapshot, source revision,
+parent owned edit (nullable when there has never been an owned local edit), exact
+review/key/choice and a SHA-256 reference to chunked original evidence. The B
+archive retains the partition, original local record, consent/baseline, all reviewed
+C wire/base/local/server evidence and C digest. Existing B edits and source files
+are never rewritten. The child is not a music edit or an automatically dispatched
+collection. Its identity is generated once and indexed by scoped review/choice/key;
+repeating an interrupted preparation uses that exact child. B commits before C,
+under the original B → C → vault/state order. Failure can leave an auditable B
+child awaiting review, never a C intent without its durable B source. No network
+runs under these leases. Evidence budget failures retain everything and block.
+
+Keep-local uses the child's stable UUID as both C operation and canonical
+`source_operation`; `source/<child>/<key>` therefore points to that exact C wire.
+The child links to the original owned edit instead of colliding with the original
+edit's existing source mapping. A B owner validates the child, its evidence hash,
+parent, current occurrences and consent through C preparation/reconciliation.
+Original conflicting wires remain unchanged except their accepted `resolved_by`
+link. C's existing wire/base/retry/ack machinery remains unchanged.
+
+Use-server is deliberately a **non-mutating local decision**, not a replacement
+server write. Under the reviewed B child lease and C/vault/state fence it retains
+the exact conflicted wire, adds `resolved_by=<B child UUID>` and a separate
+`phase-f/accepted-server/<child>` record containing exact key, server record and
+review. In this case `resolved_by` identifies that B decision, not a newly queued
+wire; the companion decision record makes the distinction explicit. No source
+mapping or fake wire is invented for a decision that does not upload anything.
+Only an eligible, explicitly confirmed current server value/tombstone is then
+projected with the unchanged transactional B projection/baseline mechanism and
+no echo outbox. Other unresolved keys remain blocked; their baseline is not
+advanced. Pending/sending/stopped requests cannot be discarded this way and their
+UI does not offer a doomed resolution action. Quarantine/unknown rows stay blocked.
+
+These two databases do not pretend to share one distributed transaction. A crash
+after B child creation leaves a retained unprepared decision; a crash after C's
+accept-server decision but before B projection leaves the original B value and
+archived decision. Neither automatically resumes. A fresh explicit review can
+complete the current server projection, retaining previous decisions; stale
+confirmations are rejected. Concurrent changes to B, C, account, generation,
+consent or operation epoch reject the transition/projection rather than overwrite
+new evidence. All physical/deployment/readiness gates remain unchanged.
+
+Correction development checks: the first build caught an inaccessible internal
+partition serializer; explicit public partition fields fixed compilation without
+changing the shared API. The first targeted conflict test correctly failed
+because the synthetic proxy's pre-request `hold` option did not forward a request
+at all; it was not an application conflict. A dedicated Python regression now
+proves hold-before-forward and exactly one forwarding after release. The actual
+two-client conflict/deletion/child-lineage/replay method subsequently passed
+(70.175 seconds, development-filtered run only). Final exact-commit full-suite
+results are submitted separately on issue #1; partial development runs are not
+acceptance evidence.
