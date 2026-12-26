@@ -10,8 +10,6 @@ jobs:
   isolated-staging:
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    env:
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/groovedl-phase-g-browsers
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,6 +25,7 @@ jobs:
           test "$sha" = 'fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb'
           printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
           mkdir -p .local-build
+          printf 'PLAYWRIGHT_BROWSERS_PATH=%s/groovedl-phase-g-browsers\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
         with:
           repository: painlessjeff2016/GrooveDL-Server
