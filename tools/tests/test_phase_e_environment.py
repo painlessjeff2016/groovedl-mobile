@@ -11,7 +11,7 @@ class OfflineRuntime(Runtime):
 
 class PhaseEEnvironmentTests(unittest.TestCase):
     def test_dependency_lock_and_exact_source_pin(self):
-        self.assertEqual(PIN,'24ba7894049c2684775121bd0989be40372f3b49')
+        self.assertEqual(PIN,'fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb')
         self.assertEqual(hashlib.sha256((ROOT/'tools/phase_e/Cargo.lock').read_bytes()).hexdigest(),'d79d517f05b50f42767532cce0ceca99c3dd795c5c4d4d3b705c19d1f3f9d0e1')
     def test_atomic_files_have_private_permissions_and_exact_bytes(self):
         with tempfile.TemporaryDirectory() as temp:

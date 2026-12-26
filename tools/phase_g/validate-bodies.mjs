@@ -1,5 +1,5 @@
 // G-only BODY/IDENTITY validator. Cache-Control is audited independently by staging.py.
-// The known pinned /dataset/recovery no-store omission remains FAIL/NO-GO in its receipt.
+// Recovery policy is now mandatory on the adopted pin; non-JSON recovery errors/HEAD are audited separately.
 // This never changes the original strict A-F response validator or repairs HTTP traffic.
 // Additional actual socket traffic validation; pinned validator separately covers required fixture matrices.
 import fs from 'node:fs';

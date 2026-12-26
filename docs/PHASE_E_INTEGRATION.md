@@ -1,5 +1,10 @@
 # Phase E — isolated Android ↔ pinned Rust integration
 
+> Historical E acceptance evidence below is pinned to 24ba789. Subsequent
+> Phase G isolated adoption uses fe5ed58 for new E/F/G regression runs;
+> old captures and source-fixture provenance are not relabeled. See
+> [Phase G](PHASE_G_PILOT.md).
+
 Branch: `feature/0.9.0-phase-e-integration`.
 Accepted Android parent: `b5606090fdf2b3a183e2fefe655deb04f98cdf41`.
 [Authorized handoff](https://github.com/painlessjeff2016/GrooveDL-Server/issues/1#issuecomment-7994107854).

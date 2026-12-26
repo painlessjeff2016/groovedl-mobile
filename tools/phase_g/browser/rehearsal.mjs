@@ -30,14 +30,28 @@ async function download(page,button){
 }
 let browser;let contexts=[];
 try{
- const options={headless:true,ignoreHTTPSErrors:false,acceptDownloads:true,firefoxUserPrefs:{'network.proxy.type':0}};
+ const options={headless:true,ignoreHTTPSErrors:false,acceptDownloads:true,firefoxUserPrefs:{'network.proxy.type':1,'network.proxy.ssl':'127.0.0.1','network.proxy.ssl_port':cfg.proxy_port,'network.proxy.http':'127.0.0.1','network.proxy.http_port':cfg.proxy_port,'network.proxy.no_proxies_on':'','network.proxy.allow_hijacking_localhost':true,'browser.cache.disk.enable':true,'browser.cache.memory.enable':true,'network.http.use-cache':true}};
  const a=await firefox.launchPersistentContext(cfg.profiles[0],options);const b=await firefox.launchPersistentContext(cfg.profiles[1],options);contexts=[a,b];let external=0;let pageErrors=0;
  for(const context of contexts){
-  await context.route('**/*',route=>{const url=route.request().url();if(url.startsWith(cfg.origin+'/'))return route.continue();external++;return route.abort();});
+  context.on('request',request=>{if(!request.url().startsWith(cfg.origin+'/'))external++;});
   context.on('page',page=>page.on('pageerror',()=>pageErrors++));
  }
  const page=await a.newPage();const tab=await a.newPage();const other=await b.newPage();
  await open(page);await login(page,cfg.users.A);await favourite(page,'G browser A');
+ const positiveBefore=(await control('cache-positive-count')).count;
+ for(let i=0;i<2;i++){
+  const body=await page.evaluate(async nonce=>{const r=await fetch('/_g/cache-positive',{cache:'default',headers:{'X-G-Pilot-Nonce':nonce}});return r.text();},cfg.nonce);
+  need(body==='G_SYNTHETIC_CACHE_CONTROL');
+ }
+ need((await control('cache-positive-count')).count===positiveBefore+1);
+ result.cases.cacheable_control_proves_browser_cache_enabled='PASS';
+ const cacheBefore=(await control('recovery-count')).count;
+ for(let i=0;i<2;i++){
+  const response=await page.evaluate(async account=>{const r=await fetch('/api/v1/dataset/recovery',{cache:'default',headers:{'X-GrooveDL-Web':'1','X-GrooveDL-Account':account}});return {status:r.status,cache:r.headers.get('Cache-Control'),body:await r.text()};},cfg.users.A.user_id);
+  need(response.status===200&&response.cache==='no-store'&&JSON.parse(response.body).account_id===cfg.users.A.user_id);
+ }
+ need((await control('recovery-count')).count===cacheBefore+2);result.cases.actual_default_cache_recovery_roundtrips='PASS';
+
  await open(other);await login(other,cfg.users.B);await favourite(other,'G browser B');
  await other.locator('[data-view=favourites]').click();await expect(other.locator('#favourite-list')).not.toContainText('G browser A');
  const cookies=await a.cookies();need(cookies.length===1&&cookies[0].httpOnly&&cookies[0].secure&&cookies[0].sameSite==='Strict');
@@ -50,6 +64,10 @@ try{
  result.active_case='cross_tab_draft_export';
  // Shared-cookie tab switch must not render another user's records or discard the old account's draft.
  await page.locator('[data-view=profiles]').click();await page.locator('#profile-form input[name=name]').fill('G_UNSENT_A');await open(tab);await login(tab,cfg.users.B);
+ const switchedBefore=(await control('recovery-count')).count;
+ const wrongRecovery=await page.evaluate(async account=>{const r=await fetch('/api/v1/dataset/recovery',{cache:'default',headers:{'X-GrooveDL-Web':'1','X-GrooveDL-Account':account}});return {status:r.status,cache:r.headers.get('Cache-Control'),body:await r.text()};},cfg.users.A.user_id);
+ need(wrongRecovery.status===409&&wrongRecovery.cache==='no-store'&&wrongRecovery.body==='');
+ need((await control('recovery-count')).count===switchedBefore+1);result.cases.wrong_account_cannot_reuse_cached_recovery='PASS';
  await page.locator('[data-view=favourites]').click();await expect(page.locator('#auth')).toBeVisible();need(!(await page.locator('#favourite-list').textContent()).includes('G browser B'));
  await login(page,cfg.users.A);await expect(page.locator('#draft-recovery')).toBeVisible();const draft=await download(page,'#draft-export');need(draft.includes('G_UNSENT_A')&&!draft.includes('G browser B'));
  result.cases.cross_tab_account_assertion_and_same_account_draft_export='PASS';

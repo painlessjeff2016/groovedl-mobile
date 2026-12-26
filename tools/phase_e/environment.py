@@ -2,7 +2,7 @@
 from __future__ import annotations
 import contextlib, collections, hashlib, http.client, http.server, json, os, secrets, shutil, socket, sqlite3, ssl, subprocess, threading, time, uuid
 from pathlib import Path
-PIN='24ba7894049c2684775121bd0989be40372f3b49'
+PIN='fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb'
 SYNC=[('favourites','favourite_key','favourite_changes'),('profiles','profile_key','profile_changes'),('library','library_key','library_changes'),('songs','song_key','song_changes')]
 
 def run(args,**kw):

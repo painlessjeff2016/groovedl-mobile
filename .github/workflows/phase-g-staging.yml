@@ -1,0 +1,95 @@
+name: Phase G isolated accepted-pin staging
+on:
+  push:
+    branches:
+      - feature/0.9.0-phase-g-physical-pilot
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-staging:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/groovedl-phase-g-browsers
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Select reviewed immutable server pin
+        id: pin
+        run: |
+          set -euo pipefail
+          sha="$(python3 -c 'import json;print(json.load(open("tools/phase_g/dependencies.json"))["server_commit"])')"
+          test "$sha" = 'fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb'
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+          mkdir -p .local-build
+      - uses: actions/checkout@v4
+        with:
+          repository: painlessjeff2016/GrooveDL-Server
+          ref: ${{ steps.pin.outputs.sha }}
+          path: .local-build/phase-g-server
+          persist-credentials: false
+      - name: Install disposable runner browser dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p .local-build/phase-g-browser
+          cp tools/phase_g/browser/package{,-lock}.json .local-build/phase-g-browser/
+          npm ci --prefix .local-build/phase-g-browser --ignore-scripts --no-audit --no-fund
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libnss3-tools
+          .local-build/phase-g-browser/node_modules/.bin/playwright install --with-deps firefox
+      - name: Build immutable local synthetic server image
+        env:
+          SERVER_SHA: ${{ steps.pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          context="$(python3 tools/phase_g/prepare_image.py --server-source .local-build/phase-g-server)"
+          docker build --progress=plain --iidfile .local-build/phase-g-image.id --label org.groovedl.phase=g --label "org.groovedl.server.commit=$SERVER_SHA" "$context"
+          mkdir -p .local-build/phase-g-ci-evidence
+          cp "$context/provenance.json" .local-build/phase-g-ci-evidence/build-provenance.json
+          image="$(cat .local-build/phase-g-image.id)"
+          docker image inspect --format '{{.Id}}' "$image" > .local-build/phase-g-ci-evidence/image-id.txt
+          docker run --rm --network none --entrypoint sha256sum "$image" /usr/local/bin/groovedl-server > .local-build/phase-g-ci-evidence/binary-sha256.txt
+          docker version --format '{{.Server.Version}}' > .local-build/phase-g-ci-evidence/docker-version.txt
+      - name: Normal adopted-pin Docker and real Firefox rehearsal
+        run: |
+          set -euo pipefail
+          # Never upload the private run directory or its stdout/stderr logs.
+          python3 tools/phase_g/staging.py --server-source .local-build/phase-g-server --image-id-file .local-build/phase-g-image.id --certutil "$(command -v certutil)" --playwright-root .local-build/phase-g-browser --confirm-local-synthetic
+          python3 - <<'PY'
+          import json, pathlib, shutil
+          root = pathlib.Path('.local-build')
+          receipts = list(root.glob('phase-g-staging-*/receipt.json'))
+          assert len(receipts) == 1
+          p = receipts[0]
+          r = json.loads(p.read_text())
+          assert r['server_commit'] == 'fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb'
+          assert r['accepted_server_pin'] == r['server_commit']
+          assert r['result'] == 'PASS_LOCAL_REHEARSAL_ONLY' and r['cleanup'] is True
+          assert r['tracked_source_dirty'] is False and r['physical'] == 'NOT_RUN'
+          assert len(r['checks']['recovery_https_header_status_matrix']) == 14
+          assert len(r['browser']['cases']) == 12
+          assert r['browser']['cases']['cacheable_control_proves_browser_cache_enabled'] == 'PASS'
+          assert r['checks']['all_api_no_store'] == 'PASS'
+          assert not (p.parent / 'private').exists()
+          shutil.copyfile(p, root / 'phase-g-ci-evidence' / 'receipt.json')
+          PY
+          test -z "$(docker ps -aq --filter label=org.groovedl.phase=g)"
+          test -z "$(docker volume ls -q --filter label=org.groovedl.phase=g)"
+          test -z "$(docker network ls -q --filter label=org.groovedl.phase=g)"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: phase-g-accepted-pin-synthetic-receipt
+          include-hidden-files: true
+          path: |
+            .local-build/phase-g-ci-evidence/build-provenance.json
+            .local-build/phase-g-ci-evidence/image-id.txt
+            .local-build/phase-g-ci-evidence/binary-sha256.txt
+            .local-build/phase-g-ci-evidence/docker-version.txt
+            .local-build/phase-g-ci-evidence/receipt.json
+          if-no-files-found: error

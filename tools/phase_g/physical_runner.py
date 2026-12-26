@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 TARGET='org.groovedl.android.physicalpilot'
 TEST=TARGET+'.test'
-PIN='24ba7894049c2684775121bd0989be40372f3b49'
+PIN='fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb'
 BASELINE='1b582ad6eff45bf225bc30da16dad768b5fd8652'
 ACTIONS=('plan','install-baseline','seed','upgrade','verify-upgrade','run','interactive','stop','collect')
 class Blocked(Exception):pass

@@ -2,7 +2,7 @@
 """Export only the accepted server into a NEW private local build context. No daemon mutation."""
 import argparse,hashlib,json,os,subprocess,tempfile,tarfile,io
 from pathlib import Path
-PIN='24ba7894049c2684775121bd0989be40372f3b49'
+PIN='fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb'
 ROOT=Path(__file__).resolve().parents[2]
 def main():
  p=argparse.ArgumentParser();p.add_argument('--server-source',type=Path,required=True);a=p.parse_args()
@@ -13,7 +13,7 @@ def main():
  lock=(ROOT/'tools/phase_e/Cargo.lock').read_bytes();(root/'Cargo.lock').write_bytes(lock)
  original=(root/'Dockerfile').read_text()
  pins=json.loads((ROOT/'tools/phase_g/dependencies.json').read_text())
- assert hashlib.sha256(lock).hexdigest()==pins['lock_sha256']
+ assert pins['server_commit']==PIN and hashlib.sha256(lock).hexdigest()==pins['lock_sha256']
  # Explicit reviewed build overlay: retain exact source, use accepted lock instead of fresh resolution.
  overlay=original.replace('COPY Cargo.toml ./','COPY Cargo.toml Cargo.lock ./').replace('RUN cargo generate-lockfile && cargo test --locked -- --test-threads=1','RUN CARGO_BUILD_JOBS=2 cargo test --locked -- --test-threads=1').replace('RUN cargo build --release --locked','RUN CARGO_BUILD_JOBS=2 cargo build --release --locked')
  assert overlay!=original and 'generate-lockfile' not in overlay

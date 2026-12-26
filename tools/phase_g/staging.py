@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """Disposable LOCAL Docker/browser operator rehearsal. Never an installed-host deploy tool."""
-import argparse,contextlib,hashlib,http.client,http.server,io,json,os,re,secrets,shutil,socket,ssl,subprocess,tarfile,tempfile,threading,time,uuid
+import argparse,contextlib,hashlib,http.client,http.server,io,json,os,re,secrets,select,shutil,socket,socketserver,ssl,subprocess,tarfile,tempfile,threading,time,uuid
 from pathlib import Path
-PIN='24ba7894049c2684775121bd0989be40372f3b49';ROOT=Path(__file__).resolve().parents[2]
+PIN='fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb';ROOT=Path(__file__).resolve().parents[2]
 def need(v):
  if not v:raise RuntimeError('Isolated G staging check failed; private details withheld')
+def require_api_response(path,method,status,headers,raw):
+ # Audit the actual backend fields before forwarding. No header repair.
+ need([v for k,v in headers if k.lower()=='cache-control']==['no-store'])
+ if path=='/api/v1/dataset/recovery':
+  need(status in ([200,401,409,500] if method in ['GET','HEAD'] else [405]))
+  need(not any(k.lower() in ['etag','last-modified','set-cookie'] for k,v in headers))
+  if method=='HEAD' or status!=200:need(raw==b'')
 class CommandFailure(RuntimeError):
  def __init__(self,stderr):super().__init__('Local staging command failed');self.stderr=stderr
 def run(args,*,env=None,input=None):
@@ -106,6 +113,8 @@ class Stage:
   self.checks['old_reviewed_write_rejected_without_mutation']='PASS'
   self.checks['restore_rotation_and_safety_copy']='PASS';return {'status':'PASS'}
  def control(self,action,data):
+  if action=='cache-positive-count':return {'count':self.checks.get('cache_positive_backend_requests',0)}
+  if action=='recovery-count':return {'count':sum(v for (m,p,s),v in self.inventory.items() if m=='GET' and p=='/api/v1/dataset/recovery')}
   if action=='hold':
    need(data.get('path')=='/api/v1/favourites' and self.hold is None);id=str(uuid.uuid4());self.hold={'id':id,'path':data['path']};self.barriers[id]={'reached':False,'release':threading.Event()};return {'id':id}
   if action=='barrier':return {'reached':self.barriers[data['id']]['reached']}
@@ -125,6 +134,8 @@ class Proxy(http.server.BaseHTTPRequestHandler):
  protocol_version='HTTP/1.1'
  def log_message(self,*args):pass
  def do_GET(self):self.exchange()
+ def do_HEAD(self):self.exchange()
+ def do_OPTIONS(self):self.exchange()
  def do_POST(self):self.exchange()
  def do_DELETE(self):self.exchange()
  def reply(self,status,body,headers=()):
@@ -134,6 +145,9 @@ class Proxy(http.server.BaseHTTPRequestHandler):
   self.send_header('Content-Length',str(len(body)));self.end_headers();self.wfile.write(body)
  def exchange(self):
   stage=self.server.stage;path=self.path.split('?')[0];body=self.rfile.read(int(self.headers.get('Content-Length','0')))
+  if path=='/_g/cache-positive' and self.command=='GET' and self.headers.get('X-G-Pilot-Nonce')==stage.nonce:
+   with stage.lock:stage.checks['cache_positive_backend_requests']=stage.checks.get('cache_positive_backend_requests',0)+1
+   self.reply(200,b'G_SYNTHETIC_CACHE_CONTROL',[('Cache-Control','public, max-age=3600'),('Content-Type','text/plain')]);return
   if path.startswith('/_g/'):
    if self.headers.get('X-G-Pilot-Nonce')!=stage.nonce:self.reply(403,b'{}');return
    try:value=stage.control(path[4:],json.loads(body or '{}'));self.reply(200,json.dumps(value).encode(),[('Content-Type','application/json')])
@@ -156,21 +170,21 @@ class Proxy(http.server.BaseHTTPRequestHandler):
    r=c.getresponse();raw=r.read();headers=list(r.headers.items());status=r.status
   finally:c.close()
   if path.startswith('/api/v1/'):
-   cache=[v for k,v in headers if k.lower()=='cache-control']
-   if cache!=['no-store']:
-    # Do not repair this observed server discrepancy or mislabel it as PASS.
-    need(path=='/api/v1/dataset/recovery' and status in [200,401,409])
+   try:require_api_response(path,self.command,status,headers,raw)
+   except RuntimeError:
+    # Sanitized failure evidence without persisting untrusted raw header values.
     with stage.lock:
-     stage.checks['recovery_response_no_store']='FAIL'
-     stage.checks['recovery_response_no_store_observed']='absent' if not cache else 'unexpected'
-   else:stage.checks.setdefault('other_api_no_store','PASS')
+     stage.checks['all_api_no_store']='FAIL'
+     stage.checks['failed_api_policy_route']='recovery' if path=='/api/v1/dataset/recovery' else 'other_api'
+    raise
+   with stage.lock:stage.checks.setdefault('all_api_no_store','PASS')
    need(b'SYNTHETIC_PRIVATE_SENTINEL' not in raw)
    if re.match(r'/api/v1/(favourites|profiles|library|songs|taste/sanitize|export)(/|$)',path):
     for name,key in [('X-GrooveDL-Deployment','deployment_id'),('X-GrooveDL-Generation','generation')]:need([v for k,v in headers if k.lower()==name.lower()]==[expected[key]])
    with stage.lock:
     key=(self.command,path,status);stage.inventory[key]=stage.inventory.get(key,0)+1
     normalized=re.sub(r'/api/v1/devices/(?!inactive$|revoke-others$).+', '/api/v1/devices/{id}',path)
-    if normalized in stage.spec['paths']:
+    if normalized in stage.spec['paths'] and not (path=='/api/v1/dataset/recovery' and (self.command=='HEAD' or status!=200)):
      stage.capture.append({'path':self.path,'method':self.command,'status':status,'raw':raw.decode(),'content_type':next((v for k,v in headers if k.lower()=='content-type'),''),'headers':dict(headers),'header_fields':headers,'expected_dataset':expected})
   with stage.lock:
    hold=stage.hold if stage.hold and stage.hold['path']==path else None
@@ -186,17 +200,40 @@ class Server(http.server.ThreadingHTTPServer):
    with self.stage.lock:self.stage.checks['expected_transport_closures']=self.stage.checks.get('expected_transport_closures',0)+1
   else:
    self.stage.checks['proxy_error']='FAIL';self.stage.checks['proxy_error_class']=kind.__name__ if kind else 'unknown';self.stage.checks['proxy_error_line']=traceback.extract_tb(sys.exc_info()[2])[-1].lineno
+class CacheTunnel(socketserver.StreamRequestHandler):
+ def handle(self):
+  line=self.rfile.readline(4097)
+  for _ in range(64):
+   header=self.rfile.readline(4097)
+   if header in [b'\r\n',b'\n',b'']:break
+  else:return
+  expected=('CONNECT localhost:'+str(self.server.target_port)+' HTTP/1.1').encode()
+  if line.rstrip(b'\r\n')!=expected:
+   self.server.denied+=1;self.connection.sendall(b'HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');return
+  with socket.create_connection(('127.0.0.1',self.server.target_port),timeout=10) as upstream:
+   self.server.allowed+=1;self.connection.sendall(b'HTTP/1.1 200 Connection Established\r\n\r\n')
+   while True:
+    ready,_,_=select.select([self.connection,upstream],[],[],30)
+    if not ready:return
+    for source in ready:
+     data=source.recv(65536)
+     if not data:return
+     (upstream if source is self.connection else self.connection).sendall(data)
+class CacheTunnelServer(socketserver.ThreadingTCPServer):
+ daemon_threads=True
+ def handle_error(self,*args):pass
 def main():
  p=argparse.ArgumentParser();p.add_argument('--server-source',type=Path,required=True);p.add_argument('--image-id-file',type=Path,required=True);p.add_argument('--certutil',type=Path,required=True);p.add_argument('--playwright-root',type=Path,required=True);p.add_argument('--confirm-local-synthetic',action='store_true',required=True);a=p.parse_args()
+ need(not run(['git','-C',ROOT,'status','--porcelain']).strip())
  os.umask(0o077);root=Path(tempfile.mkdtemp(prefix='phase-g-staging-',dir=ROOT/'.local-build'));print('Private rehearsal receipt:',root,flush=True)
- stage=Stage(root,a.server_source.resolve(),a.image_id_file.read_text().strip());server=None;receipt={'server_commit':PIN,'android_commit':run(['git','rev-parse','HEAD']).decode().strip(),'tracked_source_dirty':bool(run(['git','status','--porcelain']).strip()),'physical':'NOT_RUN','normally_trusted_physical_tls':'BLOCKED_NO_CONFIRMED_ENDPOINT','cleanup':False}
+ stage=Stage(root,a.server_source.resolve(),a.image_id_file.read_text().strip());server=None;tunnel=None;receipt={'accepted_server_pin':PIN,'prior_server_pin':'24ba7894049c2684775121bd0989be40372f3b49','server_commit':PIN,'android_commit':run(['git','rev-parse','HEAD']).decode().strip(),'tracked_source_dirty':bool(run(['git','status','--porcelain']).strip()),'physical':'NOT_RUN','normally_trusted_physical_tls':'BLOCKED_NO_CONFIRMED_ENDPOINT','cleanup':False}
  try:
   stage.start();stage.initialize();stage.invalid_backup();stage.spec=json.loads((stage.source/'docs/openapi.yaml').read_text())
   private=stage.private;ca=private/'ca';ca.mkdir();profiles=[private/'firefox-a',private/'firefox-b']
   for profile in profiles:profile.mkdir()
-  run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout',ca/'ca.key','-out',ca/'ca.pem','-days','1','-subj','/CN=G local browser fixture only'])
+  run(['openssl','req','-x509','-newkey','rsa:2048','-nodes','-keyout',ca/'ca.key','-out',ca/'ca.pem','-days','1','-subj','/CN=G local browser fixture only','-addext','basicConstraints=critical,CA:TRUE','-addext','keyUsage=critical,keyCertSign,cRLSign','-addext','subjectKeyIdentifier=hash'])
   run(['openssl','req','-newkey','rsa:2048','-nodes','-keyout',ca/'leaf.key','-out',ca/'leaf.csr','-subj','/CN=localhost'])
-  (ca/'ext').write_text('subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n')
+  (ca/'ext').write_text('subjectAltName=DNS:localhost\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid,issuer\n')
   run(['openssl','x509','-req','-in',ca/'leaf.csr','-CA',ca/'ca.pem','-CAkey',ca/'ca.key','-CAcreateserial','-out',ca/'leaf.pem','-days','1','-extfile',ca/'ext'])
   for profile in profiles:
    run([a.certutil,'-N','--empty-password','-d','sql:'+str(profile)]);run([a.certutil,'-A','-n','G local fixture only','-t','C,,','-i',ca/'ca.pem','-d','sql:'+str(profile)])
@@ -209,10 +246,37 @@ def main():
    else:raise RuntimeError('Unexpected global CA trust or hostname bypass')
   stage.checks['fixture_ca_not_platform_trusted_and_hostname_enforced']='PASS'
   origin='https://localhost:'+str(server.server_port)
-  cfg={'origin':origin,'nonce':stage.nonce,'password':stage.password,'users':stage.users,'profiles':list(map(str,profiles)),'ca':str(ca/'ca.pem'),'playwright':str(a.playwright_root.resolve()/'node_modules/@playwright/test/index.mjs'),'report':str(root/'browser-receipt.json')}
+  tunnel=CacheTunnelServer(('127.0.0.1',0),CacheTunnel);tunnel.target_port=server.server_port;tunnel.allowed=0;tunnel.denied=0;threading.Thread(target=tunnel.serve_forever,daemon=True).start()
+  c=http.client.HTTPConnection('127.0.0.1',tunnel.server_address[1],timeout=10);c.request('CONNECT','outside.invalid:443');r=c.getresponse();need(r.status==403 and r.read()==b'');c.close();stage.checks['tunnel_forbidden_destination_rejected']='PASS'
+  recovery_matrix=[]
+  def probe_recovery(method,fields,expected):
+   c=http.client.HTTPSConnection('localhost',server.server_port,context=ssl.create_default_context(cafile=str(ca/'ca.pem')),timeout=20)
+   try:
+    c.putrequest(method,'/api/v1/dataset/recovery')
+    for k,v in fields:c.putheader(k,v)
+    c.endheaders();r=c.getresponse();raw=r.read();caches=r.headers.get_all('Cache-Control') or []
+    need(r.status==expected and caches==['no-store'] and not r.headers.get('ETag') and not r.headers.get('Last-Modified') and not r.headers.get('Set-Cookie'))
+    if method=='HEAD' or expected!=200:need(raw==b'')
+    else:need(json.loads(raw)=={'account_id':stage.users['A']['user_id']})
+    recovery_matrix.append({'method':method,'status':r.status,'cache_control':caches,'body_bytes':len(raw)})
+   finally:c.close()
+  auth=[('Authorization','Bearer '+stage.users['A']['token'])];account=[('X-GrooveDL-Account',stage.users['A']['user_id'])]
+  for method,fields,expected in [('GET',auth+account,200),('GET',[],401),('GET',auth,409),('GET',auth+account+account,409),('GET',auth+account+[('If-None-Match','*')],200),('GET',[('If-None-Match','*')],401),('HEAD',auth+account,200),('HEAD',[],401),('HEAD',auth,409),('POST',[],405),('OPTIONS',[],405)]:probe_recovery(method,fields,expected)
+  identity_before=stage.identity()
+  stage.sql('ALTER TABLE devices RENAME TO G_recovery_fault_devices;')
+  try:
+   probe_recovery('GET',auth+account,500);probe_recovery('HEAD',auth+account,500);probe_recovery('GET',[],401)
+  finally:stage.sql('ALTER TABLE G_recovery_fault_devices RENAME TO devices;')
+  need(stage.api('GET','/api/v1/me',headers=dict(auth))[0]==200 and stage.identity()==identity_before)
+  need(len(recovery_matrix)==14)
+  stage.checks['recovery_https_header_status_matrix']=recovery_matrix
+  cfg={'proxy_port':tunnel.server_address[1],'origin':origin,'nonce':stage.nonce,'password':stage.password,'users':stage.users,'profiles':list(map(str,profiles)),'ca':str(ca/'ca.pem'),'playwright':str(a.playwright_root.resolve()/'node_modules/@playwright/test/index.mjs'),'report':str(root/'browser-receipt.json')}
   (private/'browser.json').write_text(json.dumps(cfg));result=subprocess.run(['node',ROOT/'tools/phase_g/browser/rehearsal.mjs',private/'browser.json'],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=300)
   (root/'browser-run.log').write_bytes(result.stdout)
-  need(result.returncode==0);receipt['browser']=json.loads((root/'browser-receipt.json').read_text());need(not stage.checks.get('proxy_error'))
+  need(result.returncode==0 and tunnel.allowed>0 and tunnel.denied>=1);stage.checks['cache_test_private_tls_tunnels']=tunnel.allowed;stage.checks['blocked_external_tunnels']=tunnel.denied;receipt['browser']=json.loads((root/'browser-receipt.json').read_text());need(not stage.checks.get('proxy_error'))
+  need(stage.checks['all_api_no_store']=='PASS' and receipt['browser']['status']=='PASS_LOCAL_BROWSER_ONLY')
+  need(len(receipt['browser']['cases'])==12 and all(receipt['browser']['cases'].get(k)=='PASS' for k in ['cacheable_control_proves_browser_cache_enabled','actual_default_cache_recovery_roundtrips','wrong_account_cannot_reuse_cached_recovery']))
+  need(receipt['browser']['external_requests']==0 and receipt['browser']['page_errors']==0)
   # Known-schema responses use the accepted lossless status-specific validator; web endpoint headers are asserted above.
   (private/'network.jsonl').write_text(''.join(json.dumps(x)+'\n' for x in stage.capture))
   for name in ['package-lock.json']:(stage.source/name).write_bytes((ROOT/'tools/phase_e'/name).read_bytes())
@@ -222,11 +286,11 @@ def main():
   validated=subprocess.run(['node','validate-network.mjs',private/'network.jsonl'],cwd=stage.source,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=60);need(validated.returncode==0)
   receipt['schema_validated_responses']=len(stage.capture);receipt['raw_capture_sha256']=hashlib.sha256((private/'network.jsonl').read_bytes()).hexdigest()
   logs=stage.compose('logs','--no-color');need(not any(secret.encode() in logs for secret in stage.known_secrets));stage.checks['server_log_privacy']='PASS'
-  receipt['checks']=stage.checks;receipt['inventory']=[{'method':m,'route':re.sub(r'[a-f0-9]{8}-[a-f0-9-]{27,}','<synthetic-id>',path),'status':status,'count':count} for (m,path,status),count in sorted(stage.inventory.items())];receipt['result']='NO_GO_SERVER_HEADER_FINDING' if stage.checks.get('recovery_response_no_store')=='FAIL' else 'PASS_LOCAL_REHEARSAL_ONLY'
-  if receipt['result'].startswith('NO_GO'):raise SystemExit(2)
+  receipt['checks']=stage.checks;receipt['inventory']=[{'method':m,'route':re.sub(r'[a-f0-9]{8}-[a-f0-9-]{27,}','<synthetic-id>',path),'status':status,'count':count} for (m,path,status),count in sorted(stage.inventory.items())];receipt['result']='PASS_LOCAL_REHEARSAL_ONLY'
  except Exception:
   receipt['result']='FAIL_OR_BLOCKED';receipt['checks']=stage.checks;raise
  finally:
+  if tunnel:tunnel.shutdown();tunnel.server_close()
   if server:server.shutdown();server.server_close()
   try:stage.stop();shutil.rmtree(stage.private);receipt['cleanup']=True
   finally:(root/'receipt.json').write_text(json.dumps(receipt,indent=2)+'\n')

@@ -2,13 +2,18 @@
 
 Status: **NO-GO for physical installation and real data** until independent review,
 a confirmed private endpoint with normal platform trust, and an explicit owner
-plan approval. Emulator/browser results are not physical acceptance.
+plan approval. Normal staging on the adopted pin must pass before physical planning. Emulator/browser results are not physical acceptance.
 
 Scope follows server issue #1 comment 8067646159. Android base is accepted F
-`1b582ad6eff45bf225bc30da16dad768b5fd8652`; server source remains pinned to
-`24ba7894049c2684775121bd0989be40372f3b49` (0.8.9-alpha.6,
-0.4.5-draft). No server source changes, installed-host access, production data,
-release, version promotion, merge or public exposure are included.
+`1b582ad6eff45bf225bc30da16dad768b5fd8652`; server source is now pinned to
+`fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb` (0.8.9-alpha.6,
+0.4.5-draft), accepted for isolated adoption in [review 8092299981](https://github.com/painlessjeff2016/GrooveDL-Server/issues/1#issuecomment-8092299981).
+Original G preparation and historical A–F fixture/capture provenance remain
+at `24ba7894049c2684775121bd0989be40372f3b49`; do not retroactively relabel
+those captures. The active E/F/G runtime regression harness, G build manifest,
+G staging and gated physical plan now use the newly accepted exact SHA.
+No installed-host access, production data, release, version promotion,
+main merge or public exposure is included.
 
 ## Isolation and artifacts
 
@@ -91,9 +96,10 @@ overlay uses accepted Cargo.lock and immutable Rust/Debian base digests from
 must include overlay/lock, image/config digest and actual Docker version.
 
 ```sh
+git -C .local-build/phase-d-server checkout --detach fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb
 python3 tools/phase_g/prepare_image.py --server-source .local-build/phase-d-server
 # Replace /printed/new/context ONLY with the new context printed above.
-docker build --progress=plain --iidfile .local-build/phase-g-image.id --label org.groovedl.phase=g --label org.groovedl.server.commit=24ba7894049c2684775121bd0989be40372f3b49 -t groovedl-phase-g-local:24ba789 /printed/new/context
+docker build --progress=plain --iidfile .local-build/phase-g-image.id --label org.groovedl.phase=g --label org.groovedl.server.commit=fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb -t groovedl-phase-g-local:fe5ed58 /printed/new/context
 # Retain the immutable image ID privately; never use an installed service name.
 python3 tools/phase_g/staging.py --server-source .local-build/phase-d-server --image-id-file .local-build/phase-g-image.id --certutil .local-build/phase-g-nss/extracted/usr/bin/certutil --playwright-root .local-build/phase-g-browser --confirm-local-synthetic
 ```
@@ -124,10 +130,24 @@ bodies use the accepted lossless status-specific schema validator; browser-only
 routes absent from OpenAPI are separately exercised and not called schema-covered.
 Header policy is audited separately, never injected/repaired by the proxy.
 
-Known pinned-server finding: `/api/v1/dataset/recovery` lacks `Cache-Control:
-no-store`. See issue #4 comment 8071755769. The harness records FAIL and overall
-NO_GO_SERVER_HEADER_FINDING even when browser cases and body schemas pass.
-Pinned runtime/contract cannot be changed here to hide that finding.
+Historical finding: the prior pin lacked `Cache-Control: no-store` on
+`/api/v1/dataset/recovery` (issue #4 comment 8071755769). The adopted
+server correction is narrow. The normal staging harness now requires exactly
+one backend no-store value on every API response, including the recovery
+200/401/409/405/500 status matrix, HEAD, conditional validators and synthetic
+storage failure/restoration. Empty HEAD/error bodies are checked separately.
+Any header-policy failure blocks the rehearsal; no response is repaired.
+Firefox uses a loopback CONNECT-only allowlist (no Playwright routing, which
+would disable caching). Two requests to a nonce-gated synthetic cacheable
+control must hit its fixture server once; two default-cache recovery requests
+must reach the actual backend twice. After shared-cookie account switch, the
+old account assertion must reach the backend and return fresh 409/empty. The
+normal receipt must contain all 14 HTTPS probes and 12 browser cases, with
+zero external browser requests/page errors. The new fixture CA extensions
+retain normal verification and confined NSS trust.
+
+A new normal-staging run is required; the older candidate-only receipt and
+previous G preparation results do not count as accepted-pin staging evidence.
 
 Online backup uses the unchanged pinned script, verifies SQLite integrity/FK and
 migration checksums, and separately saves config/image/deployment identity.
