@@ -1,0 +1,110 @@
+name: Phase G complete disposable native regression
+on:
+  push:
+    branches:
+      - feature/0.9.0-phase-g-physical-pilot
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    if: github.ref == 'refs/heads/feature/0.9.0-phase-g-physical-pilot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: 16111833
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Select exact accepted server pin
+        id: pin
+        run: |
+          set -euo pipefail
+          mkdir -p .local-build
+          sha="$(python3 -c 'import json;print(json.load(open("tools/phase_g/dependencies.json"))["server_commit"])')"
+          test "$sha" = 'fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb'
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: painlessjeff2016/GrooveDL-Server
+          ref: ${{ steps.pin.outputs.sha }}
+          path: .local-build/phase-g-native-server
+          persist-credentials: false
+      - name: Prepare only a GitHub-hosted disposable emulator
+        env:
+          RUNNER_KIND: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_KIND" = github-hosted
+          test -c /dev/kvm
+          # Grant the ephemeral runner account access only to its virtual KVM device.
+          sudo chown "$(id -u):$(id -g)" /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' 'emulator' 'system-images;android-35;default;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+          # The native harness creates a fresh reserved AVD itself; refuse all preexisting devices.
+          "$ANDROID_HOME/platform-tools/adb" start-server
+          test -z "$("$ANDROID_HOME/platform-tools/adb" devices | sed '1d' | sed '/^[[:space:]]*$/d')"
+      - name: Preload exact locked Rust and schema dependencies
+        env:
+          SERVER_SHA: ${{ steps.pin.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git -C .local-build/phase-g-native-server rev-parse HEAD)" = "$SERVER_SHA"
+          test -z "$(git -C .local-build/phase-g-native-server status --porcelain)"
+          mkdir -p .local-build/native-dependency-prefetch
+          git -C .local-build/phase-g-native-server archive "$SERVER_SHA" | tar -x -C .local-build/native-dependency-prefetch
+          cp tools/phase_e/Cargo.lock .local-build/native-dependency-prefetch/Cargo.lock
+          cp tools/phase_e/package-lock.json .local-build/native-dependency-prefetch/tests/package-lock.json
+          cargo fetch --locked --manifest-path .local-build/native-dependency-prefetch/Cargo.toml
+          npm ci --prefix .local-build/native-dependency-prefetch/tests --userconfig /dev/null --ignore-scripts --no-audit --no-fund
+      - name: Build current debug, gated pilot and native instrumentation APKs
+        run: |
+          set -euo pipefail
+          test ! -e .signing/debug.keystore
+          ./gradlew :app:assembleDebug :app:assemblePilot :app:assembleDebugAndroidTest :server-client:assembleDebugAndroidTest --stacktrace
+          ./gradlew -PgroovedlTestBuildType=physicalPilot :app:assemblePhysicalPilot :app:assemblePhysicalPilotAndroidTest --stacktrace
+          git fetch --no-tags origin 1b582ad6eff45bf225bc30da16dad768b5fd8652
+          python3 tools/phase_g/build_baseline.py --sdk "$ANDROID_HOME" --jdk "$JAVA_HOME" --gradle-user-home "${GRADLE_USER_HOME:-$HOME/.gradle}" --inspection-only
+          python3 tools/phase_g/audit_artifacts.py --build-tools "$ANDROID_HOME/build-tools/36.0.0" --baseline .local-build/phase-g-baseline-artifacts/app-physical-baseline.apk --target app/build/outputs/apk/physicalPilot/app-physicalPilot.apk --test app/build/outputs/apk/androidTest/physicalPilot/app-physicalPilot-androidTest.apk --out .local-build/phase-g-native-audit.json
+          test -z "$(git status --porcelain)"
+      - name: Run the full existing A–G fixture suite with no development-only filters
+        run: |
+          set -euo pipefail
+          test -z "$("$ANDROID_HOME/platform-tools/adb" devices | sed '1d' | sed '/^[[:space:]]*$/d')"
+          avdmanager="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/avdmanager' -type f | sort | tail -n 1)"
+          test -x "$avdmanager"
+          python3 tools/phase_e_integration.py --server-source .local-build/phase-g-native-server --sdk "$ANDROID_HOME" --jdk "$JAVA_HOME" --avdmanager "$avdmanager" --serial emulator-5582 --avd phase_e_integration --confirm-fixture-only --skip-build --rust-tests --schema-tests --regressions --phase-f --phase-g --pilot-smoke
+          test -z "$("$ANDROID_HOME/platform-tools/adb" devices | sed '1d' | sed '/^[[:space:]]*$/d')"
+      - name: Verify complete clean receipt and copy only sanitized evidence
+        run: |
+          set -euo pipefail
+          mapfile -t receipts < <(find .local-build -maxdepth 2 -path '.local-build/phase-e-*/receipt.json' -type f)
+          test "${#receipts[@]}" -eq 1
+          mkdir -p .local-build/phase-g-native-evidence
+          python3 tools/phase_g/verify_native_receipt.py "${receipts[0]}" --android-commit "$GITHUB_SHA" > .local-build/phase-g-native-evidence/summary.json
+          cp "${receipts[0]}" .local-build/phase-g-native-evidence/receipt.json
+          cp .local-build/phase-g-native-audit.json .local-build/phase-g-native-evidence/ephemeral-apk-audit.json
+          cat .local-build/phase-g-native-evidence/summary.json
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: phase-g-full-native-disposable-receipt
+          include-hidden-files: true
+          path: |
+            .local-build/phase-g-native-evidence/summary.json
+            .local-build/phase-g-native-evidence/receipt.json
+            .local-build/phase-g-native-evidence/ephemeral-apk-audit.json
+          if-no-files-found: error
