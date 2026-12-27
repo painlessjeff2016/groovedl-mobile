@@ -17,7 +17,7 @@ def need(value,reason):
  if not value:raise Blocked(reason)
 def sha(data):return hashlib.sha256(data).hexdigest()
 def private_bytes(path):
- with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW),'rb') as stream:
+ with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
   info=os.fstat(stream.fileno());need(stat.S_ISREG(info.st_mode) and info.st_mode&0o077==0,'private_file_permissions')
   raw=stream.read(1048577);need(len(raw)<=1048576,'private_file_budget');return raw
 def private_json(path):return json.loads(private_bytes(path))

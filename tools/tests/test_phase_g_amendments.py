@@ -1,5 +1,5 @@
 """Synthetic-only scope regressions. No physical runner action or installed endpoint access."""
-import copy,http.server,json,socket,ssl,subprocess,tempfile,threading,unittest
+import copy,http.server,json,os,socket,ssl,subprocess,sys,tempfile,threading,unittest
 from pathlib import Path
 from unittest.mock import patch
 from test_phase_g_guards import g,plan,approval,ROOT
@@ -8,6 +8,12 @@ ORIGIN='https://pilot.synthetic-tail.ts.net:9443'
 ROUTE={'mode':'tailscale-node','addresses':['100.64.12.34','fd7a:115c:a1e0::1234']}
 
 class Amendments(unittest.TestCase):
+ def test_nonregular_private_file_is_rejected_without_waiting_for_a_writer(self):
+  with tempfile.TemporaryDirectory() as directory:
+   fifo=Path(directory)/'G_SYNTHETIC_FIFO';os.mkfifo(fifo,0o600)
+   code="import sys;sys.path.insert(0,sys.argv[1]);import physical_runner as g\ntry:g.private_json(sys.argv[2])\nexcept g.Blocked:sys.exit(0)\nraise AssertionError('FIFO admitted')"
+   result=subprocess.run([sys.executable,'-c',code,str(ROOT/'tools/phase_g'),str(fifo)],stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=3)
+   self.assertEqual(0,result.returncode)
  def test_shared_routing_cases(self):
   cases=json.loads((ROOT/'tools/phase_g/fixtures/routing-v1.json').read_text())['cases']
   for case in cases:
