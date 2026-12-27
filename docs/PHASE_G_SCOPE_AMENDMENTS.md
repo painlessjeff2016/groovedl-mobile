@@ -9,12 +9,27 @@ production data access, live synchronization, release or main merge authorized.
 Plan schema 2 adds explicit `device.isolation=main-session-separate-package`,
 user 0 only. It is not a relabelled spare device. Require `device.normal_app`
 with exact package `org.groovedl.android`, APK SHA-256, signer SHA-256, positive
-integer version and user-0 app UID (10000–99999). The runner checks these against
+integer version and user-0 app UID (10000–19999). The runner checks these against
 the installed code/UID before every mutation. It reads only package metadata and
 APK code, never normal-app private files, credentials or music data. Unknown or
 changed code/UID, a pilot sharing that UID, a different foreground user or a pilot
 package in another Android user blocks the action. Existing spare/dedicated-user
 modes remain explicit; supplying normal_app under those modes is rejected.
+
+Correction following [independent review 8129939834](https://github.com/painlessjeff2016/GrooveDL-Server/issues/1#issuecomment-8129939834):
+retain the selected user's exact installed pilot/test package set and require the
+UID listing to cover exactly that set. Missing UID is permitted only for a
+positively absent package. Reject bare/malformed/duplicate rows, contradictory
+absence, wrong-user/system/isolated/SDK-sandbox UIDs, inconsistent prefix queries
+and normal/pilot/test pair collisions. Application appIds use Android's
+[documented bounds](https://developer.android.com/reference/android/os/Process#LAST_APPLICATION_UID).
+Checks apply before and after successful mutations; post-check failure reports
+unknown/partial execution and blocks further commands. No exemption for partial
+baseline/test installation or upgrade. The AVD records six positive inventories
+(before install, after baseline, after test, before/after upgrade, after reopen),
+requires stable IDs and all three distinct UIDs, and the receipt verifier checks
+that evidence without inflating native-method counts.
+
 
 Baseline/target remain `org.groovedl.android.physicalpilot`; instrumentation
 remains `.physicalpilot.test`. APK audit rejects sharedUserId, incorrect provider

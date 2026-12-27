@@ -16,6 +16,24 @@ class Blocked(Exception):pass
 def need(value,reason):
  if not value:raise Blocked(reason)
 def sha(data):return hashlib.sha256(data).hexdigest()
+def package_names(output,prefix):
+ result=set()
+ for row in output.splitlines():
+  match=re.fullmatch(r'package:([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+)',row)
+  need(match and match[1].startswith(prefix) and match[1] not in result,'ambiguous_package_listing')
+  result.add(match[1])
+ return result
+def package_uids(output,prefix,user):
+ need(type(user) is int and user>=0,'invalid_uid_user')
+ result={}
+ for row in output.splitlines():
+  match=re.fullmatch(r'package:([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)+) uid:([1-9][0-9]*)',row)
+  need(match and match[1].startswith(prefix) and match[1] not in result,'ambiguous_package_uid')
+  uid=int(match[2])
+  # Android application appIds exclude system, SDK-sandbox and isolated UIDs.
+  need(uid//100000==user and 10000<=uid%100000<=19999,'non_app_or_wrong_user_uid')
+  result[match[1]]=uid
+ return result
 def private_bytes(path):
  with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK),'rb') as stream:
   info=os.fstat(stream.fileno());need(stat.S_ISREG(info.st_mode) and info.st_mode&0o077==0,'private_file_permissions')
@@ -71,7 +89,7 @@ def validate_plan(plan):
   normal=d.get('normal_app',{})
   need(isinstance(normal,dict) and set(normal)=={'package','sha256','signer','version','uid'} and normal.get('package')==NORMAL,'normal_app_identity_required')
   need(all(isinstance(normal.get(k),str) and re.fullmatch('[a-f0-9]{64}',normal[k]) for k in ['sha256','signer']),'normal_app_identity_required')
-  need(type(normal.get('version')) is int and normal['version']>0 and type(normal.get('uid')) is int and 10000<=normal['uid']<=99999,'normal_app_identity_required')
+  need(type(normal.get('version')) is int and normal['version']>0 and type(normal.get('uid')) is int and 10000<=normal['uid']<=19999,'normal_app_identity_required')
  else:need('normal_app' not in d,'normal_app_only_in_main_session_mode')
  need(re.fullmatch('[a-f0-9]{64}',d.get('fingerprint_sha256','')),'private_device_fingerprint_required')
  endpoint=plan.get('endpoint',{});need(isinstance(endpoint,dict),'endpoint_policy_required');canonical_origin(endpoint.get('origin',''))
@@ -135,21 +153,26 @@ class Runner:
   need(sha(self.shell('getprop','ro.build.fingerprint').strip().encode())==self.plan['device']['fingerprint_sha256'],'device_identity_changed')
   need(self.shell('am','get-current-user').strip()==str(self.plan['device']['user']),'selected_android_user_not_foreground')
   users=[int(x) for x in re.findall(r'UserInfo\{([0-9]+):',self.shell('pm','list','users'))];need(self.plan['device']['user'] in users,'user_missing')
+  need(len(set(users))==len(users),'ambiguous_user_listing')
+  selected=None
   for user in users:
-   listed=self.shell('pm','list','packages','--user',user,TARGET).splitlines()
-   packages={line.removeprefix('package:') for line in listed if line.startswith('package:')}
+   packages=package_names(self.shell('pm','list','packages','--user',user,TARGET),TARGET)
    need(packages<={TARGET,TEST},'ambiguous_package_prefix')
    if user!=self.plan['device']['user']:need(not packages,'target_shared_with_another_user')
+   else:selected=packages
+  pilot_uids=self.uids(TARGET)
+  need(set(pilot_uids)==selected,'pilot_uid_listing_mismatch')
+  need(len(set(pilot_uids.values()))==len(pilot_uids),'pilot_test_uid_collision')
   if self.plan['device']['isolation']=='main-session-separate-package':
    expected=self.plan['device']['normal_app']
-   need(self.installed(NORMAL)=={k:expected[k] for k in ['sha256','package','version','signer']} and self.uid(NORMAL)==expected['uid'],'normal_app_identity_changed')
-   for package in [TARGET,TEST]:need(self.uid(package)!=expected['uid'],'pilot_shares_normal_uid')
+   normal_uids=self.uids(NORMAL)
+   need(self.installed(NORMAL)=={k:expected[k] for k in ['sha256','package','version','signer']} and normal_uids.get(NORMAL)==expected['uid'],'normal_app_identity_changed')
+   need({p:u for p,u in normal_uids.items() if p.startswith(TARGET)}==pilot_uids,'pilot_uid_queries_disagree')
+   need(expected['uid'] not in pilot_uids.values(),'pilot_shares_normal_uid')
+ def uids(self,prefix):
+  return package_uids(self.shell('pm','list','packages','-U','--user',self.plan['device']['user'],prefix),prefix,self.plan['device']['user'])
  def uid(self,package):
-  rows=self.shell('pm','list','packages','-U','--user',self.plan['device']['user'],package).splitlines()
-  matches=[re.fullmatch('package:'+re.escape(package)+r' uid:([0-9]+)',line) for line in rows]
-  exact=[int(m[1]) for m in matches if m]
-  need(len(exact)<=1 and not any(line.startswith('package:'+package+' ') and not re.fullmatch('package:'+re.escape(package)+r' uid:([0-9]+)',line) for line in rows),'ambiguous_package_uid')
-  return exact[0] if exact else None
+  return self.uids(package).get(package)
  def installed(self,package):
   listed=self.shell('pm','list','packages','--user',self.plan['device']['user'],package).splitlines()
   if 'package:'+package not in listed:return None
@@ -190,7 +213,7 @@ class Runner:
  def step(self,args,input=None):
   # Recheck artifacts, selected user/device, cross-user isolation and endpoint before EVERY mutation.
   self.verify();result=command([self.adb,'-s',self.plan['device']['serial'],*args],input=input)
-  if self.plan['device']['isolation']=='main-session-separate-package':self.operator_receipt();self.device()
+  self.operator_receipt();self.device()
   return result
  def instrument(self,cls,extra=()):
   result=self.step(['shell','am','instrument','-w','--user',str(self.plan['device']['user']),'-e','class','org.groovedl.android.'+cls,*extra,TEST+'/androidx.test.runner.AndroidJUnitRunner'])

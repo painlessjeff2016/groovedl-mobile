@@ -56,12 +56,12 @@ class Guards(unittest.TestCase):
    with self.assertRaises((g.Blocked,OSError)):g.private_json(link)
  def test_each_step_rechecks_device_and_no_command_runs_after_mismatch(self):
   p=plan();r=g.Runner(p,'adb','tools');calls=[]
-  r.verify=lambda:calls.append('verify')
+  r.verify=lambda:calls.append('verify');r.operator_receipt=lambda:None;r.device=lambda:calls.append('post-check')
   with patch.object(g,'command',side_effect=lambda *a,**k:calls.append('command') or ''):
-   r.step(['install','test.apk']);self.assertEqual(['verify','command'],calls)
+   r.step(['install','test.apk']);self.assertEqual(['verify','command','post-check'],calls)
    r.verify=lambda:(_ for _ in ()).throw(g.Blocked('device_identity_changed'))
    with self.assertRaises(g.Blocked):r.step(['install','test.apk'])
-   self.assertEqual(['verify','command'],calls)
+   self.assertEqual(['verify','command','post-check'],calls)
  def test_installed_pair_is_revalidated_after_other_preflights(self):
   p=plan();r=g.Runner(p,'adb','tools');r.expected={g.TARGET:{'sha256':'expected'}};r.artifacts=lambda:None;r.device=lambda:None;r.endpoint=lambda:None;r.installed=lambda package:{'sha256':'changed'}
   def command(args,**kwargs):return p['source_commit'] if 'rev-parse' in args else ''

@@ -4,6 +4,8 @@ from pathlib import Path
 import argparse, atexit, ssl, urllib.request, hashlib, json, os, shutil, subprocess, sys, tarfile, tempfile, time
 sys.path.insert(0,str(Path(__file__).parent/'phase_e'))
 from environment import PIN, Fixture, serve, run, atomic
+sys.path.insert(0,str(Path(__file__).parent))
+from phase_g.physical_runner import package_names, package_uids
 ROOT=Path(__file__).resolve().parents[1]
 
 def main():
@@ -213,8 +215,22 @@ def main():
                 device('shell','am','force-stop','org.groovedl.android')
             coexistence('seed','g-coexistence-seed.txt')
             normal_path=device('shell','pm','path','org.groovedl.android').strip()
-            normal_uid=device('shell','pm','list','packages','-U','org.groovedl.android').strip()
-            assert b'Success' in device('install',apks[0]);assert b'Success' in device('install',apks[2])
+            normal_uid=package_uids(device('shell','pm','list','packages','-U','--user','0','org.groovedl.android').decode(),'org.groovedl.android',0)['org.groovedl.android']
+            def uid_inventory(stage,expected):
+                listed=package_names(device('shell','pm','list','packages','--user','0',target).decode(),target)
+                assert listed==expected,'Unexpected installed pilot packages'
+                pilots=package_uids(device('shell','pm','list','packages','-U','--user','0',target).decode(),target,0)
+                all_uids=package_uids(device('shell','pm','list','packages','-U','--user','0','org.groovedl.android').decode(),'org.groovedl.android',0)
+                assert set(pilots)==expected and {p:u for p,u in all_uids.items() if p.startswith(target)}==pilots,'Missing or inconsistent UID evidence'
+                known={p:u for p,u in all_uids.items() if p in {'org.groovedl.android',target,test}}
+                assert set(known)==expected|{'org.groovedl.android'} and known['org.groovedl.android']==normal_uid
+                assert len(set(known.values()))==len(known),'Normal/pilot/test UID collision'
+                previous={p:u for row in manifest.get('g_uid_inventory',[]) for p,u in row['uids'].items()}
+                assert all(previous.get(p,u)==u for p,u in known.items()),'App UID changed during upgrade'
+                manifest.setdefault('g_uid_inventory',[]).append({'stage':stage,'uids':known})
+            uid_inventory('before-install',set())
+            assert b'Success' in device('install',apks[0]);uid_inventory('after-baseline',{target})
+            assert b'Success' in device('install',apks[2]);uid_inventory('after-test',{target,test})
             # Validate the exact multi-user run-as syntax without any credential material.
             transfer=subprocess.run([str(adb),'-s',args.serial,'shell','-T',"run-as "+target+" --user 0 sh -c 'umask 077; mkdir -p no_backup/phase-g; cat > no_backup/phase-g/transfer-probe'"],input=b'G_SYNTHETIC_TRANSFER',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
             assert transfer.returncode==0 and device('shell','run-as',target,'--user','0','cat','no_backup/phase-g/transfer-probe')==b'G_SYNTHETIC_TRANSFER'
@@ -225,19 +241,14 @@ def main():
                 raw=(root/name).read_text();assert 'OK (1 test)' in raw and 'FAILURES' not in raw
             coexistence('verify','g-coexistence-after-install.txt')
             gtest('PhaseGUpgradeTest','seed','g-upgrade-seed.txt')
-            device('shell','am','force-stop',target);assert b'Success' in device('install','-r',apks[1])
+            device('shell','am','force-stop',target);uid_inventory('before-upgrade',{target,test})
+            assert b'Success' in device('install','-r',apks[1]);uid_inventory('after-upgrade',{target,test})
             gtest('PhaseGUpgradeTest','verify','g-upgrade-verify.txt');device('shell','am','force-stop',target)
             gtest('PhaseGUpgradeTest','verify','g-upgrade-reopen.txt');gtest('PhaseGPhysicalGateTest',None,'g-physical-gate.txt')
             coexistence('verify','g-coexistence-after-upgrade.txt')
             assert device('shell','pm','path','org.groovedl.android').strip()==normal_path
-            # Prefix listings include the new pilot: compare only the exact normal-package row.
-            normal_rows=lambda raw:[x for x in raw.splitlines() if x.startswith(b'package:org.groovedl.android uid:')]
-            assert normal_rows(device('shell','pm','list','packages','-U','org.groovedl.android').strip())==normal_rows(normal_uid)
-            normal_id=int(normal_rows(normal_uid)[0].split(b' uid:')[1])
-            for package in [target,test]:
-                rows=device('shell','pm','list','packages','-U',package).splitlines()
-                exact=[row for row in rows if row.startswith(('package:'+package+' uid:').encode())]
-                assert len(exact)==1 and int(exact[0].split(b' uid:')[1])!=normal_id,'Pilot shares normal app UID'
+            uid_inventory('after-reopen',{target,test})
+            manifest['categories']['g_positive_uid_inventory_checks']=len(manifest['g_uid_inventory'])
             manifest['categories']['g_main_session_preservation_checks']=2
             manifest['categories']['g_main_session_fixture_seeds']=1
             manifest['categories']['g_disposable_upgrade_checks']=4

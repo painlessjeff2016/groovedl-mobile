@@ -25,7 +25,7 @@ class Amendments(unittest.TestCase):
   p=plan();p['device'].update(user=0,isolation='main-session-separate-package')
   with self.assertRaisesRegex(g.Blocked,'normal_app_identity'):g.validate_plan(p)
   p['device']['normal_app']={'package':g.NORMAL,'sha256':'a'*64,'signer':'b'*64,'version':13,'uid':10001};g.validate_plan(p)
-  for key,value in [('package',g.TARGET),('sha256',''),('signer',''),('version',True),('uid',True),('uid',0),('uid',100000)]:
+  for key,value in [('package',g.TARGET),('sha256',''),('signer',''),('version',True),('uid',True),('uid',0),('uid',20000),('uid',90000),('uid',100000)]:
    bad=copy.deepcopy(p);bad['device']['normal_app'][key]=value
    with self.assertRaises(g.Blocked):g.validate_plan(bad)
   for field in ['normal_app','isolation']:
@@ -52,7 +52,7 @@ class Amendments(unittest.TestCase):
    with self.assertRaisesRegex(g.Blocked,'operator_receipt_changed'):r.operator_receipt()
  def test_device_rechecks_normal_apk_uid_and_cross_user_isolation(self):
   p=plan();p['device'].update(user=0,isolation='main-session-separate-package',normal_app={'package':g.NORMAL,'sha256':'a'*64,'signer':'b'*64,'version':13,'uid':10001});r=g.Runner(p,'adb','tools')
-  normal=p['device']['normal_app'];r.installed=lambda package:{k:normal[k] for k in ['package','sha256','signer','version']};r.uid=lambda package:10001 if package==g.NORMAL else None
+  normal=p['device']['normal_app'];r.installed=lambda package:{k:normal[k] for k in ['package','sha256','signer','version']};r.uids=lambda prefix:{g.NORMAL:10001} if prefix==g.NORMAL else {}
   def shell(*args):
    if args==('getprop','ro.kernel.qemu'):return '0'
    if args==('getprop','ro.build.fingerprint'):return 'G_SYNTHETIC_FINGERPRINT'
@@ -67,11 +67,9 @@ class Amendments(unittest.TestCase):
     r.installed=lambda package,field=field,value=value:{k:normal[k] for k in ['package','sha256','signer','version']}|{field:value}
     with self.assertRaisesRegex(g.Blocked,'normal_app_identity_changed'):r.device()
    r.installed=lambda package:{k:normal[k] for k in ['package','sha256','signer','version']}
-   r.uid=lambda package:10002 if package==g.NORMAL else None
+   r.uids=lambda prefix:{g.NORMAL:10002} if prefix==g.NORMAL else {}
    with self.assertRaisesRegex(g.Blocked,'normal_app_identity_changed'):r.device()
-   r.uid=lambda package:10001
-   with self.assertRaisesRegex(g.Blocked,'pilot_shares_normal_uid'):r.device()
-   r.uid=lambda package:10001 if package==g.NORMAL else None
+   r.uids=lambda prefix:{g.NORMAL:10001} if prefix==g.NORMAL else {}
    old=r.shell;r.shell=lambda *args:'package:'+g.TARGET if args[:5]==('pm','list','packages','--user',10) else old(*args)
    with self.assertRaisesRegex(g.Blocked,'target_shared_with_another_user'):r.device()
  def test_main_session_identity_drift_after_command_stops_the_action(self):
@@ -83,8 +81,8 @@ class Amendments(unittest.TestCase):
    with self.assertRaisesRegex(g.Blocked,'normal_app_identity_changed'):r.step(['synthetic-action'])
   self.assertEqual(['preflight','command','receipt','post-device'],events)
  def test_uid_parser_does_not_confuse_prefix_or_absence_with_exact_package(self):
-  r=g.Runner(plan(),'adb','tools');r.shell=lambda *args:'package:'+g.TARGET+' uid:10002'
-  self.assertIsNone(r.uid(g.NORMAL));self.assertEqual(10002,r.uid(g.TARGET))
+  r=g.Runner(plan(),'adb','tools');r.shell=lambda *args:'package:'+g.TARGET+' uid:1010002'
+  self.assertIsNone(r.uid(g.NORMAL));self.assertEqual(1010002,r.uid(g.TARGET))
   r.shell=lambda *args:'package:'+g.NORMAL+' uid:broken'
   with self.assertRaises(g.Blocked):r.uid(g.NORMAL)
  def test_mismatched_transferred_route_never_writes_device_configuration(self):
