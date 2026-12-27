@@ -25,7 +25,8 @@ resource/live gates are unchanged. Normal production app sources are unchanged.
 The disposable AVD test seeds synthetic B library/duplicate playlist/history /
 outbox, provider and server credentials, key decrypt proof, resource records and
 saved playback queue/position in the normal package. It verifies preservation
-after side-by-side pilot installation and upgrade/reopen, plus unchanged normal
+after side-by-side pilot installation and upgrade/reopen (including generation
+of the same credential-key alias under the distinct pilot UID), plus unchanged normal
 APK path/UID. The fixture seed is excluded from successful-verifier counts. This
 proves persisted playback state, not uninterrupted audible playback, and never
 uses personal app data. Physical lock/Keystore/reboot/abrupt power-loss results

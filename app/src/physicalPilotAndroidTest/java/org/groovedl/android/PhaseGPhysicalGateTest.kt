@@ -19,6 +19,10 @@ class PhaseGPhysicalGateTest {
         assertEquals(setOf(context.packageName+".updates",context.packageName+".androidx-startup"),providers)
         val normal=try{pm.getApplicationInfo("org.groovedl.android",0)}catch(_:android.content.pm.PackageManager.NameNotFoundException){null}
         if(normal!=null){assertNotEquals(normal.uid,pm.getApplicationInfo(context.packageName,0).uid);assertNotEquals(normal.uid,pm.getApplicationInfo(context.packageName+".test",0).uid)}
+        // Exercise the same credential alias under the pilot UID. The AVD's normal-app
+        // probe must still decrypt its existing key proof and retain its vault bytes.
+        val cipher=AndroidCredentialCipher();val proof="G_SYNTHETIC_PILOT_OWN_KEY".toByteArray()
+        assertArrayEquals(proof,cipher.open(cipher.seal(proof)))
         assertFalse(AppUpdates(context).automatic)
         for(ip in listOf("10.1.2.3","172.16.0.1","192.168.1.2","fd01::1"))assertTrue(PhaseGPrivatePolicy.privateAddress(java.net.InetAddress.getByName(ip)))
         for(ip in listOf("127.0.0.1","169.254.1.1","8.8.8.8","::1","fe80::1","fec0::1"))assertFalse(PhaseGPrivatePolicy.privateAddress(java.net.InetAddress.getByName(ip)))
