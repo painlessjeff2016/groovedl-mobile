@@ -23,9 +23,11 @@ android {
         }
     }
     testBuildType = providers.gradleProperty("groovedlTestBuildType").orNull ?: "debug"
+    sourceSets.getByName("test").kotlin.srcDir("src/physicalPilotSharedTest/java")
+    sourceSets.getByName("test").resources.srcDir(rootProject.file("tools/phase_g/fixtures"))
     if(testBuildType=="physicalPilot") {
         sourceSets.getByName("androidTest").java.setSrcDirs(emptyList<String>())
-        sourceSets.getByName("androidTest").kotlin.setSrcDirs(listOf("src/physicalPilotAndroidTest/java"))
+        sourceSets.getByName("androidTest").kotlin.setSrcDirs(listOf("src/physicalPilotAndroidTest/java","src/physicalPilotSharedTest/java"))
     }
     signingConfigs {
         getByName("debug") {

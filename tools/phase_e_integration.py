@@ -207,6 +207,13 @@ def main():
             apks=[ROOT/'.local-build/phase-g-baseline-artifacts/app-physical-baseline.apk',ROOT/'app/build/outputs/apk/physicalPilot/app-physicalPilot.apk',ROOT/'app/build/outputs/apk/androidTest/physicalPilot/app-physicalPilot-androidTest.apk']
             assert all(p.is_file() for p in apks),'Build/audit the G baseline and separate target/test pair first'
             assert device('shell','pm','path',target,check=False).strip()==b'','Fresh G fixture package already exists'
+            def coexistence(mode,name):
+                command([adb,'-s',args.serial,'shell','am','instrument','-w','-e','class','org.groovedl.android.PhaseGCoexistenceProbe','-e','phaseEFixture','confirmed','-e','phaseGCoexistence',mode,'org.groovedl.android.test/androidx.test.runner.AndroidJUnitRunner'],name)
+                raw=(root/name).read_text();assert 'OK (1 test)' in raw and 'FAILURES' not in raw
+                device('shell','am','force-stop','org.groovedl.android')
+            coexistence('seed','g-coexistence-seed.txt')
+            normal_path=device('shell','pm','path','org.groovedl.android').strip()
+            normal_uid=device('shell','pm','list','packages','-U','org.groovedl.android').strip()
             assert b'Success' in device('install',apks[0]);assert b'Success' in device('install',apks[2])
             # Validate the exact multi-user run-as syntax without any credential material.
             transfer=subprocess.run([str(adb),'-s',args.serial,'shell','-T',"run-as "+target+" --user 0 sh -c 'umask 077; mkdir -p no_backup/phase-g; cat > no_backup/phase-g/transfer-probe'"],input=b'G_SYNTHETIC_TRANSFER',stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=30)
@@ -216,10 +223,23 @@ def main():
                 if mode:args2+=['-e','phaseGUpgrade',mode]
                 args2+=[test+'/androidx.test.runner.AndroidJUnitRunner'];command(args2,name)
                 raw=(root/name).read_text();assert 'OK (1 test)' in raw and 'FAILURES' not in raw
+            coexistence('verify','g-coexistence-after-install.txt')
             gtest('PhaseGUpgradeTest','seed','g-upgrade-seed.txt')
             device('shell','am','force-stop',target);assert b'Success' in device('install','-r',apks[1])
             gtest('PhaseGUpgradeTest','verify','g-upgrade-verify.txt');device('shell','am','force-stop',target)
             gtest('PhaseGUpgradeTest','verify','g-upgrade-reopen.txt');gtest('PhaseGPhysicalGateTest',None,'g-physical-gate.txt')
+            coexistence('verify','g-coexistence-after-upgrade.txt')
+            assert device('shell','pm','path','org.groovedl.android').strip()==normal_path
+            # Prefix listings include the new pilot: compare only the exact normal-package row.
+            normal_rows=lambda raw:[x for x in raw.splitlines() if x.startswith(b'package:org.groovedl.android uid:')]
+            assert normal_rows(device('shell','pm','list','packages','-U','org.groovedl.android').strip())==normal_rows(normal_uid)
+            normal_id=int(normal_rows(normal_uid)[0].split(b' uid:')[1])
+            for package in [target,test]:
+                rows=device('shell','pm','list','packages','-U',package).splitlines()
+                exact=[row for row in rows if row.startswith(('package:'+package+' uid:').encode())]
+                assert len(exact)==1 and int(exact[0].split(b' uid:')[1])!=normal_id,'Pilot shares normal app UID'
+            manifest['categories']['g_main_session_preservation_checks']=2
+            manifest['categories']['g_main_session_fixture_seeds']=1
             manifest['categories']['g_disposable_upgrade_checks']=4
             manifest['categories']['g_disposable_run_as_transfer']=1
             manifest['g_upgrade_artifact_sha256']=[hashlib.sha256(p.read_bytes()).hexdigest() for p in apks]

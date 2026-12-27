@@ -4,6 +4,11 @@ Status: **NO-GO for physical installation and real data** until independent revi
 a confirmed private endpoint with normal platform trust, and an explicit owner
 plan approval. Normal staging on the adopted pin must pass before physical planning. Emulator/browser results are not physical acceptance.
 
+The [scope amendment candidate](PHASE_G_SCOPE_AMENDMENTS.md) adds explicit
+main-session separate-package and exact-node routing guards, pending independent
+acceptance. Plan schema 2 requires a fresh exact-plan review; historical evidence
+below is not retroactively relabelled as amendment acceptance.
+
 Scope follows server issue #1 comment 8067646159. Android base is accepted F
 `1b582ad6eff45bf225bc30da16dad768b5fd8652`; server source is now pinned to
 `fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb` (0.8.9-alpha.6,
@@ -28,7 +33,8 @@ and public `resourceAccess()` still throws. No scheduled/startup dispatch exists
 
 Only physical instrumentation composes the accepted isolated access seam. It
 uses Android's default CA roots and hostname verification, canonical HTTPS,
-private RFC1918/ULA DNS answers only, no redirects/cookies/authenticator/retry,
+explicit private RFC1918/ULA or receipt-bound exact Tailscale node DNS answers,
+no proxy/redirects/cookies/authenticator/retry,
 accepted one-exchange request bodies, bounded requests and a foreground window.
 It admits two named synthetic favourite keys, at most two reviewed accounts and
 exact dataset identity. Only login, identity/capability discovery, C's four

@@ -13,6 +13,12 @@ class PhaseGPhysicalGateTest {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         assertEquals("org.groovedl.android.physicalpilot",context.packageName)
         assertEquals("org.groovedl.android.physicalpilot.test",InstrumentationRegistry.getInstrumentation().context.packageName)
+        val pm=context.packageManager
+        assertNull(pm.getPackageInfo(context.packageName,0).sharedUserId)
+        val providers=pm.getPackageInfo(context.packageName,android.content.pm.PackageManager.GET_PROVIDERS).providers!!.map{it.authority}.toSet()
+        assertEquals(setOf(context.packageName+".updates",context.packageName+".androidx-startup"),providers)
+        val normal=try{pm.getApplicationInfo("org.groovedl.android",0)}catch(_:android.content.pm.PackageManager.NameNotFoundException){null}
+        if(normal!=null){assertNotEquals(normal.uid,pm.getApplicationInfo(context.packageName,0).uid);assertNotEquals(normal.uid,pm.getApplicationInfo(context.packageName+".test",0).uid)}
         assertFalse(AppUpdates(context).automatic)
         for(ip in listOf("10.1.2.3","172.16.0.1","192.168.1.2","fd01::1"))assertTrue(PhaseGPrivatePolicy.privateAddress(java.net.InetAddress.getByName(ip)))
         for(ip in listOf("127.0.0.1","169.254.1.1","8.8.8.8","::1","fe80::1","fec0::1"))assertFalse(PhaseGPrivatePolicy.privateAddress(java.net.InetAddress.getByName(ip)))

@@ -1,0 +1,721 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "name": "node-v4",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": true
+    },
+    {
+      "name": "node-v6",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "fd7a:115c:a1e0::1234"
+      ],
+      "allowed": true
+    },
+    {
+      "name": "node-dual",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34",
+        "fd7a:115c:a1e0::1234"
+      ],
+      "allowed": true
+    },
+    {
+      "name": "duplicate-dns",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34",
+        "100.64.12.34"
+      ],
+      "allowed": true
+    },
+    {
+      "name": "empty",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [],
+      "allowed": false
+    },
+    {
+      "name": "other-node",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.35"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "other-tailnet-v6",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "fd7a:115c:a1e0::1235"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "mixed-node",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34",
+        "100.64.12.35"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "public",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "8.8.8.8"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "mixed-public",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34",
+        "8.8.8.8"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "loopback",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "127.0.0.1"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "ula-not-this-node",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "fd01::1"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "rfc1918",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "192.168.2.1"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "no-pins",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": []
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "too-many",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "100.64.12.35",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "same-family",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "100.64.12.35"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "duplicate-pins",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "100.64.12.34"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "unsorted",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "fd7a:115c:a1e0::1234",
+          "100.64.12.34"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "public-pin",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "8.8.8.8"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "non-tailnet-ula",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "fd01::1"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "cg-nat-low",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.63.255.255"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "cg-nat-high",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.128.0.0"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "leading-zero",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.064.12.34"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "expanded-v6",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "fd7a:115c:a1e0:0:0:0:0:1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "upper-v6",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "FD7A:115C:A1E0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "mapped-v6",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "::ffff:100.64.12.34"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "scoped-v6",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "fd7a:115c:a1e0::1234%1"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "boundary-100.64.0.0",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.0.0"
+        ]
+      },
+      "answers": [
+        "100.64.0.0"
+      ],
+      "allowed": true
+    },
+    {
+      "name": "boundary-100.127.255.255",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.127.255.255"
+        ]
+      },
+      "answers": [
+        "100.127.255.255"
+      ],
+      "allowed": true
+    },
+    {
+      "name": "boundary-fd7a:115c:a1e0::",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "fd7a:115c:a1e0::"
+        ]
+      },
+      "answers": [
+        "fd7a:115c:a1e0::"
+      ],
+      "allowed": true
+    },
+    {
+      "name": "boundary-fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff"
+        ]
+      },
+      "answers": [
+        "fd7a:115c:a1e0:ffff:ffff:ffff:ffff:ffff"
+      ],
+      "allowed": true
+    },
+    {
+      "name": "bad-origin-https://pilot.other.example:9443",
+      "origin": "https://pilot.other.example:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "bad-origin-https://other.pilot.synthetic-tail.ts.net:9443",
+      "origin": "https://other.pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "bad-origin-https://pilot.synthetic-tail.ts.net:443",
+      "origin": "https://pilot.synthetic-tail.ts.net:443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "bad-origin-https://Pilot.synthetic-tail.ts.net:9443",
+      "origin": "https://Pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "bad-origin-https://pilot.synthetic-tail.ts.net:9443/",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443/",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "bad-origin-http://pilot.synthetic-tail.ts.net:9443",
+      "origin": "http://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "bad-origin-https://user@pilot.synthetic-tail.ts.net:9443",
+      "origin": "https://user@pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "bad-origin-https://pilot.synthetic-tail.ts.net.:9443",
+      "origin": "https://pilot.synthetic-tail.ts.net.:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "extra-mode-fields",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          "100.64.12.34",
+          "fd7a:115c:a1e0::1234"
+        ],
+        "any_node": true
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "nonliteral-mode",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": true,
+        "addresses": [
+          "100.64.12.34"
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "nonliteral-address",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node",
+        "addresses": [
+          100
+        ]
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "missing-addresses",
+      "origin": "https://pilot.synthetic-tail.ts.net:9443",
+      "routing": {
+        "mode": "tailscale-node"
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "legacy-10.2.3.4",
+      "origin": "https://private.example.org:9443",
+      "routing": {
+        "mode": "rfc1918-ula"
+      },
+      "answers": [
+        "10.2.3.4"
+      ],
+      "allowed": true
+    },
+    {
+      "name": "legacy-172.16.0.1",
+      "origin": "https://private.example.org:9443",
+      "routing": {
+        "mode": "rfc1918-ula"
+      },
+      "answers": [
+        "172.16.0.1"
+      ],
+      "allowed": true
+    },
+    {
+      "name": "legacy-192.168.2.1",
+      "origin": "https://private.example.org:9443",
+      "routing": {
+        "mode": "rfc1918-ula"
+      },
+      "answers": [
+        "192.168.2.1"
+      ],
+      "allowed": true
+    },
+    {
+      "name": "legacy-fd01::1",
+      "origin": "https://private.example.org:9443",
+      "routing": {
+        "mode": "rfc1918-ula"
+      },
+      "answers": [
+        "fd01::1"
+      ],
+      "allowed": true
+    },
+    {
+      "name": "legacy-100.64.12.34",
+      "origin": "https://private.example.org:9443",
+      "routing": {
+        "mode": "rfc1918-ula"
+      },
+      "answers": [
+        "100.64.12.34"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "legacy-8.8.8.8",
+      "origin": "https://private.example.org:9443",
+      "routing": {
+        "mode": "rfc1918-ula"
+      },
+      "answers": [
+        "8.8.8.8"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "legacy-127.0.0.1",
+      "origin": "https://private.example.org:9443",
+      "routing": {
+        "mode": "rfc1918-ula"
+      },
+      "answers": [
+        "127.0.0.1"
+      ],
+      "allowed": false
+    },
+    {
+      "name": "legacy-extra-fields",
+      "origin": "https://private.example.org:9443",
+      "routing": {
+        "mode": "rfc1918-ula",
+        "addresses": []
+      },
+      "answers": [
+        "10.1.2.3"
+      ],
+      "allowed": false
+    }
+  ]
+}

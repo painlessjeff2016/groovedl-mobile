@@ -3,12 +3,13 @@ on:
   push:
     branches:
       - feature/0.9.0-phase-g-physical-pilot
+      - feature/0.9.0-phase-g-main-session-tailnet-guards
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   native:
-    if: github.ref == 'refs/heads/feature/0.9.0-phase-g-physical-pilot'
+    if: github.ref == 'refs/heads/feature/0.9.0-phase-g-physical-pilot' || github.ref == 'refs/heads/feature/0.9.0-phase-g-main-session-tailnet-guards'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:

@@ -3,20 +3,25 @@
 This checklist does not authorize deployment, installation, a hardware test, or
 synchronization. Complete the separate independent reviews of the normal staging
 run and the complete native receipt first. Keep all plan/approval booleans false;
-never substitute a CI ephemeral signer or a personal installation.
+never substitute a CI ephemeral signer or use the normal app as the pilot target.
+The [scope amendment candidate](PHASE_G_SCOPE_AMENDMENTS.md) adds main-session
+separate-package and exact-node Tailscale policies, pending independent acceptance.
 
 ## 1. Operator choices (private, not committed)
 
-- [ ] Dedicated spare Android device or dedicated secondary Android user; confirm
-  no personal GrooveDL package or provider credentials in the target and no
-  conflicting pilot package in other users. Record exact serial, Android user,
-  device fingerprint hash and OS/security patch locally.
+- [ ] Explicitly select spare device, dedicated secondary user, or (only after
+  independent scope acceptance) main-session separate-package mode. In main
+  mode pin the normal package/APK SHA/signer/version/UID and preserve its data;
+  never read its private files or relabel it as spare. No existing pilot package
+  or credentials may be reused implicitly; check every Android user for conflicts.
+  Record exact serial, user, fingerprint hash and OS/security patch privately.
 - [ ] Pick a new, absolute CachyOS staging workspace, storage/config/backup
   directories and unique Compose project/network/volume. Do not reuse installed
   GrooveDL, its port or database, or existing reverse-proxy configuration.
 - [ ] Select a private-only HTTPS origin with ordinary Android platform certificate
   and hostname validation (a separately reviewed Tailscale HTTPS endpoint may be
-  suitable if private routing, DNS and trust are verified). No public tunnel,
+  suitable only with an exact node address allowlist bound to the operator
+  receipt and schema-2 plan, verified DNS and normal trust). No public tunnel,
   trust-all, injected system CA, ADB reverse, or production credentials.
 - [ ] Confirm the rollback operator and review the rendered isolated Compose
   configuration, firewall/interface, collision inventory, immutable image,

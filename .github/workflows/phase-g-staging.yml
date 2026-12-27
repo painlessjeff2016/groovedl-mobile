@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - feature/0.9.0-phase-g-physical-pilot
+      - feature/0.9.0-phase-g-main-session-tailnet-guards
   workflow_dispatch:
 permissions:
   contents: read

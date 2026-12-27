@@ -5,10 +5,10 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[2]
 spec=importlib.util.spec_from_file_location('gphysical',ROOT/'tools/phase_g/physical_runner.py');g=importlib.util.module_from_spec(spec);spec.loader.exec_module(g)
 def plan():
- return {'schema':1,'source_commit':'a'*40,'server_commit':g.PIN,'baseline_source':g.BASELINE,'synthetic_only':True,'live_sync_allowed':False,
+ return {'schema':2,'source_commit':'a'*40,'server_commit':g.PIN,'baseline_source':g.BASELINE,'synthetic_only':True,'live_sync_allowed':False,
  'manual_scope':{'favourite_keys':['tido:track:G_SYNTHETIC_0','tido:track:G_SYNTHETIC_1'],'accounts':['G_SYNTHETIC_ACCOUNT'],'max_seconds':120},
  'device':{'serial':'G_SYNTHETIC_SERIAL','user':10,'isolation':'dedicated-user','fingerprint_sha256':'b'*64},
- 'endpoint':{'origin':'https://staging.example.org:9443','deployment':'00000000-0000-4000-8000-000000000010','generation':'00000000-0000-4000-8000-000000000011','image':'sha256:'+'c'*64,'normal_tls_go':True,'staging_independently_reviewed':True,'operator_receipt_sha256':'d'*64},
+ 'endpoint':{'routing':{'mode':'rfc1918-ula'},'origin':'https://staging.example.org:9443','deployment':'00000000-0000-4000-8000-000000000010','generation':'00000000-0000-4000-8000-000000000011','image':'sha256:'+'c'*64,'normal_tls_go':True,'staging_independently_reviewed':True,'operator_receipt_sha256':'d'*64},
  'artifacts':{name:{'path':name+'.apk','package':g.TEST if name=='test' else g.TARGET,'sha256':str(i)*64,'version':13,'signer':'f'*64} for i,name in enumerate(['baseline','target','test'],1)}}
 def approval(p):return {'schema':1,'source_commit':p['source_commit'],'plan_sha256':g.sha(json.dumps(p,sort_keys=True,separators=(',',':')).encode()),'independent_acceptance':True,'owner_device_endpoint_go':True,'review_url':'https://github.com/painlessjeff2016/GrooveDL-Server/issues/1#issuecomment-123','expires_at':1100,'actions':['upgrade','stop']}
 class Guards(unittest.TestCase):
@@ -53,7 +53,7 @@ class Guards(unittest.TestCase):
    p=Path(d)/'plan.json';p.write_text('{}');p.chmod(0o644)
    with self.assertRaises(g.Blocked):g.private_json(p)
    p.chmod(0o600);self.assertEqual({},g.private_json(p));link=Path(d)/'link';link.symlink_to(p)
-   with self.assertRaises(g.Blocked):g.private_json(link)
+   with self.assertRaises((g.Blocked,OSError)):g.private_json(link)
  def test_each_step_rechecks_device_and_no_command_runs_after_mismatch(self):
   p=plan();r=g.Runner(p,'adb','tools');calls=[]
   r.verify=lambda:calls.append('verify')
@@ -80,7 +80,7 @@ class Guards(unittest.TestCase):
   with tempfile.TemporaryDirectory() as d:
    apk=Path(d)/'synthetic.apk'
    with zipfile.ZipFile(apk,'w') as z:z.writestr('classes.dex',b'G_SYNTHETIC_NO_FIXTURE')
-   outputs=["package: name='"+g.TARGET+"' versionCode='13'\napplication-label:'SYNTHETIC PILOT'",'android:usesCleartextTraffic(1)=false\nandroid:allowBackup(2)=false','certificate SHA-256 digest: '+'a'*64]
+   outputs=["package: name='"+g.TARGET+"' versionCode='13'\napplication-label:'SYNTHETIC PILOT'",'android:usesCleartextTraffic(1)=false\nandroid:allowBackup(2)=false\nandroid:authorities(3)="'+g.TARGET+'.updates"\nandroid:authorities(4)="'+g.TARGET+'.androidx-startup"','certificate SHA-256 digest: '+'a'*64]
    with patch.object(g,'command',side_effect=outputs):self.assertEqual(g.TARGET,g.artifact(apk,Path('tools'))['package'])
    with zipfile.ZipFile(apk,'w') as z:z.writestr('classes.dex',b'X-Phase-E-Nonce')
    with patch.object(g,'command',side_effect=outputs):

@@ -35,15 +35,15 @@ class PhaseGPhysicalPilotTest {
         val allowedAccounts=(0 until cfg.getJSONArray("allowed_accounts").length()).map{cfg.getJSONArray("allowed_accounts").getString(it)}.toSet()
         require(cfg.getString("account") in allowedAccounts&&allowedAccounts.size in 1..2)
         fun active(){require(foreground.get()&&android.os.SystemClock.elapsedRealtime()<deadline){"Foreground window ended"}}
-        val client=OkHttpClient.Builder().cookieJar(CookieJar.NO_COOKIES).authenticator(Authenticator.NONE).proxyAuthenticator(Authenticator.NONE)
-            .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
-            .connectTimeout(15,java.util.concurrent.TimeUnit.SECONDS).readTimeout(25,java.util.concurrent.TimeUnit.SECONDS)
-            .dns(object:okhttp3.Dns { override fun lookup(hostname:String):List<InetAddress> { require(hostname==host);return InetAddress.getAllByName(hostname).toList().also{ips->require(ips.isNotEmpty()&&ips.all{PhaseGPrivatePolicy.privateAddress(it)})} } }).build()
+        val route=PhaseGPrivatePolicy.fromJson(origin.value,cfg.getJSONObject("routing"))
+        val client=PhaseGPrivatePolicy.client(route)
         // Same accepted one-exchange transport, default Android TLS roots and hostname verifier.
         val constructor=HttpsServerTransport::class.java.getDeclaredConstructor(OkHttpClient::class.java).apply{isAccessible=true}
         val normal=constructor.newInstance(client) as HttpsServerTransport
         val transport=ServerTransport{r->
             active();require(requests.incrementAndGet()<=100);require(r.origin==origin)
+            // Validate before every exchange too; pooled/proxy connections cannot bypass node policy.
+            route.requireAnswers(host,InetAddress.getAllByName(host).toList())
             val read=r.method=="GET"&&(r.path in setOf("/api/v1/capabilities","/api/v1/dataset","/api/v1/me")||Regex("/api/v1/(favourites|profiles|library|songs)/changes\\?after=(0|[1-9][0-9]*)").matches(r.path))
             val write=r.method=="POST"&&r.path in setOf("/api/v1/login","/api/v1/favourites/sync")
             require(read||write){"Route outside synthetic manual favourites scope"};normal.execute(r)

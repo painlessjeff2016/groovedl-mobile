@@ -22,6 +22,8 @@ EXPECTED = {
     'gated_pilot_cold_launches': 2,
     'g_disposable_upgrade_checks': 4,
     'g_disposable_run_as_transfer': 1,
+    'g_main_session_preservation_checks': 2,
+    'g_main_session_fixture_seeds': 1,
 }
 LOCK = 'd79d517f05b50f42767532cce0ceca99c3dd795c5c4d4d3b705c19d1f3f9d0e1'
 
@@ -51,7 +53,7 @@ def verify(receipt, android_commit):
         need(evidence.get('retained') is False and digest(evidence.get('sha256')) and type(evidence.get('records')) is int and evidence['records'] > 0, name)
     need(len(receipt.get('apk_sha256', {})) == 3 and all(digest(v) for v in receipt['apk_sha256'].values()), 'APK provenance')
     need(len(receipt.get('g_upgrade_artifact_sha256', [])) == 3 and all(digest(v) for v in receipt['g_upgrade_artifact_sha256']), 'upgrade provenance')
-    return {'native_methods_and_verifiers': counts['native_method_executions'] + counts['ad_foundation_methods'] + counts['ad_process_verifiers'] + counts['g_disposable_upgrade_checks'], 'held_seeds_excluded': counts['held_seeds'] + counts['ad_held_seeds'], 'network_schema_validated': counts['network_schema_validated'], 'physical': 'NOT_RUN'}
+    return {'native_methods_and_verifiers': counts['native_method_executions'] + counts['ad_foundation_methods'] + counts['ad_process_verifiers'] + counts['g_disposable_upgrade_checks'] + counts['g_main_session_preservation_checks'], 'additional_fixture_seeds_excluded': counts['g_main_session_fixture_seeds'], 'held_seeds_excluded': counts['held_seeds'] + counts['ad_held_seeds'], 'network_schema_validated': counts['network_schema_validated'], 'physical': 'NOT_RUN'}
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

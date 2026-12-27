@@ -3,11 +3,12 @@
 No reset/uninstall/trust modification/ADB reverse/arbitrary instrumentation path exists.
 Private plan + independent acceptance + owner confirmation are all required for actions.
 """
-import argparse,hashlib,http.client,ipaddress,json,os,re,shlex,socket,ssl,subprocess,tempfile,time,urllib.parse
+import argparse,hashlib,http.client,ipaddress,json,os,re,shlex,socket,ssl,stat,subprocess,tempfile,time,urllib.parse
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 TARGET='org.groovedl.android.physicalpilot'
 TEST=TARGET+'.test'
+NORMAL='org.groovedl.android'
 PIN='fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb'
 BASELINE='1b582ad6eff45bf225bc30da16dad768b5fd8652'
 ACTIONS=('plan','install-baseline','seed','upgrade','verify-upgrade','run','interactive','stop','collect')
@@ -15,18 +16,42 @@ class Blocked(Exception):pass
 def need(value,reason):
  if not value:raise Blocked(reason)
 def sha(data):return hashlib.sha256(data).hexdigest()
-def private_json(path):
- p=Path(path);need(not p.is_symlink() and p.is_file() and p.stat().st_mode&0o077==0,'private_file_permissions')
- return json.loads(p.read_text())
+def private_bytes(path):
+ with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW),'rb') as stream:
+  info=os.fstat(stream.fileno());need(stat.S_ISREG(info.st_mode) and info.st_mode&0o077==0,'private_file_permissions')
+  raw=stream.read(1048577);need(len(raw)<=1048576,'private_file_budget');return raw
+def private_json(path):return json.loads(private_bytes(path))
 def canonical_origin(value):
  u=urllib.parse.urlsplit(value)
  need(u.scheme=='https' and u.hostname and not u.username and not u.password and not u.query and not u.fragment and not u.path,'https_origin_required')
  need(u.hostname==u.hostname.lower() and u.hostname.isascii() and u.port!=443 and u.netloc==u.netloc.lower(),'canonical_origin_required')
+ need(u.port is None or 1<=u.port<=65535,'canonical_origin_required')
+ authority=('['+u.hostname+']') if ':' in u.hostname else u.hostname
+ need(value=='https://'+authority+(':'+str(u.port) if u.port is not None else ''),'canonical_origin_required')
  need(not u.hostname.endswith(('.invalid','.test','.localhost')) and u.hostname!='localhost','physical_private_endpoint_required')
  return u.hostname,u.port or 443
 PRIVATE=[ipaddress.ip_network(x) for x in ['10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','fc00::/7']]
 def private_address(value):
- address=ipaddress.ip_address(value.split('%')[0]);return any(address.version==n.version and address in n for n in PRIVATE)
+ address=ipaddress.ip_address(value);return '%' not in value and any(address.version==n.version and address in n for n in PRIVATE)
+TAILNET=[ipaddress.ip_network(x) for x in ['100.64.0.0/10','fd7a:115c:a1e0::/48']]
+def routing_policy(origin,routing):
+ host,_=canonical_origin(origin)
+ need(isinstance(routing,dict),'routing_policy_required')
+ if routing.get('mode')=='rfc1918-ula':
+  need(set(routing)=={'mode'},'unexpected_routing_fields');return None
+ need(routing.get('mode')=='tailscale-node' and set(routing)=={'mode','addresses'},'routing_policy_required')
+ need(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.ts\.net',host),'exact_tailnet_hostname_required')
+ values=routing.get('addresses');need(isinstance(values,list) and 1<=len(values)<=2 and all(isinstance(x,str) for x in values),'exact_node_addresses_required')
+ addresses=[ipaddress.ip_address(x) for x in values]
+ need(values==sorted(set(values)) and all(str(a)==v and '%' not in v for a,v in zip(addresses,values)),'canonical_node_addresses_required')
+ need(len({a.version for a in addresses})==len(addresses) and all(any(a.version==n.version and a in n for n in TAILNET) for a in addresses),'exact_tailnet_node_required')
+ return frozenset(addresses)
+def reviewed_addresses(origin,routing,values):
+ pins=routing_policy(origin,routing)
+ need(values and all(isinstance(v,str) and '%' not in v for v in values),'endpoint_dns_empty_or_scoped')
+ addresses={ipaddress.ip_address(v) for v in values}
+ need(addresses and (addresses<=pins if pins is not None else all(private_address(str(v)) for v in addresses)),'endpoint_dns_outside_reviewed_route')
+ return sorted(str(a) for a in addresses)
 def approved(plan,approval,action,confirmation,now=None):
  need(action in ACTIONS and action!='plan','invalid_action')
  need(approval.get('schema')==1 and approval.get('plan_sha256')==sha(json.dumps(plan,sort_keys=True,separators=(',',':')).encode()),'approval_plan_mismatch')
@@ -37,13 +62,22 @@ def approved(plan,approval,action,confirmation,now=None):
  need(type(expires) is int and now<expires<=now+86400,'approval_expired_or_unbounded')
  need(action in approval.get('actions',[]),'action_not_approved')
 def validate_plan(plan):
- need(plan.get('schema')==1 and plan.get('server_commit')==PIN and re.fullmatch('[a-f0-9]{40}',plan.get('source_commit','')),'source_pin_required')
+ need(isinstance(plan,dict) and plan.get('schema')==2 and plan.get('server_commit')==PIN and re.fullmatch('[a-f0-9]{40}',plan.get('source_commit','')),'source_pin_required')
  need(plan.get('baseline_source')==BASELINE and plan.get('synthetic_only') is True and plan.get('live_sync_allowed') is False,'synthetic_gated_plan_required')
- d=plan.get('device',{});need(d.get('serial') and not d['serial'].startswith('emulator-'),'explicit_physical_serial_required')
+ d=plan.get('device',{});need(isinstance(d,dict),'device_policy_required');need(d.get('serial') and not d['serial'].startswith('emulator-'),'explicit_physical_serial_required')
  need(type(d.get('user')) is int and d['user']>=0,'explicit_user_required')
- need(d.get('isolation')=='dedicated-user' and d['user']>=10 or d.get('isolation')=='spare-device' and d['user']==0,'dedicated_user_or_spare_device_required')
+ need(d.get('isolation')=='dedicated-user' and d['user']>=10 or d.get('isolation') in ['spare-device','main-session-separate-package'] and d['user']==0,'explicit_isolation_mode_required')
+ if d['isolation']=='main-session-separate-package':
+  normal=d.get('normal_app',{})
+  need(isinstance(normal,dict) and set(normal)=={'package','sha256','signer','version','uid'} and normal.get('package')==NORMAL,'normal_app_identity_required')
+  need(all(isinstance(normal.get(k),str) and re.fullmatch('[a-f0-9]{64}',normal[k]) for k in ['sha256','signer']),'normal_app_identity_required')
+  need(type(normal.get('version')) is int and normal['version']>0 and type(normal.get('uid')) is int and 10000<=normal['uid']<=99999,'normal_app_identity_required')
+ else:need('normal_app' not in d,'normal_app_only_in_main_session_mode')
  need(re.fullmatch('[a-f0-9]{64}',d.get('fingerprint_sha256','')),'private_device_fingerprint_required')
- endpoint=plan.get('endpoint',{});canonical_origin(endpoint.get('origin',''))
+ endpoint=plan.get('endpoint',{});need(isinstance(endpoint,dict),'endpoint_policy_required');canonical_origin(endpoint.get('origin',''))
+ routing_policy(endpoint['origin'],endpoint.get('routing'))
+ if endpoint['routing']['mode']=='tailscale-node':
+  need(isinstance(endpoint.get('operator_receipt_path'),str) and Path(endpoint['operator_receipt_path']).is_absolute() and re.fullmatch('[a-f0-9]{64}',endpoint.get('operator_receipt_sha256','')),'bound_operator_receipt_required')
  need(endpoint.get('normal_tls_go') is True and endpoint.get('staging_independently_reviewed') is True,'trusted_private_staging_not_ready')
  for name in ['deployment','generation']:need(re.fullmatch('[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}',endpoint.get(name,'')),'dataset_identity_required')
  need(re.fullmatch('sha256:[a-f0-9]{64}',endpoint.get('image','')),'reviewed_staging_image_required')
@@ -60,24 +94,33 @@ def validate_plan(plan):
 def command(args,input=None):
  p=subprocess.run([str(a) for a in args],input=input,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120)
  need(p.returncode==0,'local_tool_or_device_command_failed');return p.stdout.decode()
-def artifact(path,tools,test=False):
- import zipfile
+def apk_identity(path,tools):
  p=Path(path);need(not p.is_symlink() and p.is_file(),'artifact_missing_or_symlink')
- badging=command([tools/'aapt2','dump','badging',p]);match=re.search(r"package: name='([^']+)' versionCode='([0-9]*)'",badging);need(match and (match[2] or test),'invalid_apk_manifest')
+ badging=command([tools/'aapt2','dump','badging',p]);match=re.search(r"package: name='([^']+)' versionCode='([0-9]*)'",badging);need(match,'invalid_apk_manifest')
  manifest=command([tools/'aapt2','dump','xmltree',p,'--file','AndroidManifest.xml'])
  cert=command([tools/'apksigner','verify','--print-certs',p]);signers=re.findall(r'certificate SHA-256 digest: ([a-f0-9]{64})',cert);need(len(signers)==1,'ambiguous_signers')
+ need('android:sharedUserId' not in manifest,'shared_uid_forbidden')
+ return {'sha256':sha(p.read_bytes()),'package':match[1],'version':int(match[2] or 0),'signer':signers[0]},badging,manifest
+def artifact(path,tools,test=False):
+ import zipfile
+ p=Path(path);identity,badging,manifest=apk_identity(p,tools)
+ need(identity['package']==(TEST if test else TARGET),'wrong_pilot_package')
  with zipfile.ZipFile(p) as z:
   for name in z.namelist():
    if name.endswith('.dex'):
     data=z.read(name)
-    banned=[b'PhaseEFixture',b'PhaseFProductTest',b'PhaseFRestartProbe',b'X-Phase-E-Nonce',b'/_phase_e/',b'https://localhost:1844']
-    if not test:banned += [b'PhaseGPhysicalPilotTest',b'PhaseGUpgradeTest']
+    banned=[b'PhaseEFixture',b'PhaseFProductTest',b'PhaseFRestartProbe',b'PhaseGCoexistenceProbe',b'X-Phase-E-Nonce',b'/_phase_e/',b'https://localhost:1844']
+    if not test:banned += [b'PhaseGPhysicalPilotTest',b'PhaseGUpgradeTest',b'PhaseGPrivatePolicy']
     need(not any(t in data for t in banned),'fixture_controller_in_wrong_apk')
- if test:need(re.search(r'android:targetPackage[^\n]*="'+re.escape(TARGET)+r'"',manifest),'incorrect_instrumentation_target')
+ if test:
+  need(re.search(r'android:targetPackage[^\n]*="'+re.escape(TARGET)+r'"',manifest),'incorrect_instrumentation_target')
+  need('android:authorities' not in manifest,'instrumentation_provider_forbidden')
  else:
+  authorities=re.findall(r'android:authorities[^\n]*?="([^"]+)"',manifest)
+  need(len(authorities)==2 and set(authorities)=={TARGET+'.updates',TARGET+'.androidx-startup'},'pilot_provider_authorities_required')
   for key in ['usesCleartextTraffic','allowBackup']:need(re.search(r'android:'+key+r'[^\n]*=(?:false|0x0)(?:\s|$)',manifest),'unsafe_network_or_backup_manifest')
   need('SYNTHETIC PILOT' in badging,'unmistakable_pilot_label_required')
- return {'sha256':sha(p.read_bytes()),'package':match[1],'version':int(match[2] or 0),'signer':signers[0]}
+ return identity
 class Runner:
  def __init__(self,plan,adb,tools):self.plan=plan;self.adb=Path(adb);self.tools=Path(tools);self.expected=None;self.offline_stop=False
  def shell(self,*args):return command([self.adb,'-s',self.plan['device']['serial'],'shell',*map(shlex.quote,map(str,args))])
@@ -97,6 +140,16 @@ class Runner:
    packages={line.removeprefix('package:') for line in listed if line.startswith('package:')}
    need(packages<={TARGET,TEST},'ambiguous_package_prefix')
    if user!=self.plan['device']['user']:need(not packages,'target_shared_with_another_user')
+  if self.plan['device']['isolation']=='main-session-separate-package':
+   expected=self.plan['device']['normal_app']
+   need(self.installed(NORMAL)=={k:expected[k] for k in ['sha256','package','version','signer']} and self.uid(NORMAL)==expected['uid'],'normal_app_identity_changed')
+   for package in [TARGET,TEST]:need(self.uid(package)!=expected['uid'],'pilot_shares_normal_uid')
+ def uid(self,package):
+  rows=self.shell('pm','list','packages','-U','--user',self.plan['device']['user'],package).splitlines()
+  matches=[re.fullmatch('package:'+re.escape(package)+r' uid:([0-9]+)',line) for line in rows]
+  exact=[int(m[1]) for m in matches if m]
+  need(len(exact)<=1 and not any(line.startswith('package:'+package+' ') and not re.fullmatch('package:'+re.escape(package)+r' uid:([0-9]+)',line) for line in rows),'ambiguous_package_uid')
+  return exact[0] if exact else None
  def installed(self,package):
   listed=self.shell('pm','list','packages','--user',self.plan['device']['user'],package).splitlines()
   if 'package:'+package not in listed:return None
@@ -104,29 +157,41 @@ class Runner:
   if not raw:return None
   lines=raw.splitlines();need(len(lines)==1 and lines[0].startswith('package:/data/app/') and lines[0].endswith('.apk'),'unexpected_installed_split_or_path')
   with tempfile.TemporaryDirectory(prefix='g-installed-') as d:
-   path=Path(d)/'base.apk';command([self.adb,'-s',self.plan['device']['serial'],'pull',lines[0][8:],path]);return artifact(path,self.tools,package==TEST)
+   path=Path(d)/'base.apk';command([self.adb,'-s',self.plan['device']['serial'],'pull',lines[0][8:],path])
+   if package==NORMAL:
+    identity,_,_=apk_identity(path,self.tools);need(identity['package']==NORMAL,'normal_package_mismatch');return identity
+   return artifact(path,self.tools,package==TEST)
+ def operator_receipt(self):
+  e=self.plan['endpoint']
+  if e['routing']['mode']!='tailscale-node':return
+  raw=private_bytes(e['operator_receipt_path']);need(sha(raw)==e['operator_receipt_sha256'],'operator_receipt_changed');r=json.loads(raw)
+  need(isinstance(r,dict) and r.get('server_commit')==PIN and r.get('origin')==e['origin'] and r.get('image_config')==e['image'] and r.get('dataset')=={'deployment_id':e['deployment'],'generation':e['generation']},'operator_receipt_identity_mismatch')
+  need(r.get('tailnet_addresses')==e['routing']['addresses'] and r.get('linux_default_tls')=='PASS' and r.get('live_sync_allowed') is False,'operator_receipt_route_mismatch')
  def endpoint(self):
   e=self.plan['endpoint'];host,port=canonical_origin(e['origin'])
-  ips={x[4][0] for x in socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)};need(ips and all(private_address(x) for x in ips),'endpoint_not_private')
   # Pin an allowed IP for this exchange while keeping normal hostname/CA validation.
   for path in ['/api/v1/dataset','/api/v1/capabilities']:
+   self.operator_receipt()
+   ips=reviewed_addresses(e['origin'],e['routing'],[x[4][0] for x in socket.getaddrinfo(host,port,type=socket.SOCK_STREAM)])
    connection=http.client.HTTPSConnection(host,port,context=ssl.create_default_context(),timeout=15)
-   raw=socket.create_connection((sorted(ips)[0],port),timeout=15)
-   connection.sock=ssl.create_default_context().wrap_socket(raw,server_hostname=host)
+   raw=socket.create_connection((ips[0],port),timeout=15)
    try:
+    connection.sock=ssl.create_default_context().wrap_socket(raw,server_hostname=host)
     connection.request('GET',path,headers={'Cache-Control':'no-store'});response=connection.getresponse();need(response.status==200,'endpoint_redirect_or_failure')
     body=response.read(20971521);need(len(body)<=20971520,'endpoint_response_budget');value=json.loads(body)
     if path.endswith('/dataset'):need(value=={'deployment_id':e['deployment'],'generation':e['generation']},'endpoint_dataset_changed')
     else:need(value.get('contract_version')=='0.4.5-draft' and value.get('server_version')=='0.8.9-alpha.6' and value.get('mobile_sync_ready') is False,'endpoint_contract_changed')
-   finally:connection.close()
+   finally:connection.close();raw.close()
  def verify(self):
-  validate_plan(self.plan);need(command(['git','-C',ROOT,'rev-parse','HEAD']).strip()==self.plan['source_commit'],'runner_source_commit_changed');need(not command(['git','-C',ROOT,'status','--porcelain','--untracked-files=no']).strip(),'runner_source_dirty');self.artifacts();self.device();
+  validate_plan(self.plan);need(command(['git','-C',ROOT,'rev-parse','HEAD']).strip()==self.plan['source_commit'],'runner_source_commit_changed');need(not command(['git','-C',ROOT,'status','--porcelain','--untracked-files=no']).strip(),'runner_source_dirty');self.operator_receipt();self.artifacts();self.device();
   if not self.offline_stop:self.endpoint()
   if self.expected is not None:
    for package,expected in self.expected.items():need(self.installed(package)==expected,'installed_pair_changed_between_steps')
  def step(self,args,input=None):
   # Recheck artifacts, selected user/device, cross-user isolation and endpoint before EVERY mutation.
-  self.verify();return command([self.adb,'-s',self.plan['device']['serial'],*args],input=input)
+  self.verify();result=command([self.adb,'-s',self.plan['device']['serial'],*args],input=input)
+  if self.plan['device']['isolation']=='main-session-separate-package':self.operator_receipt();self.device()
+  return result
  def instrument(self,cls,extra=()):
   result=self.step(['shell','am','instrument','-w','--user',str(self.plan['device']['user']),'-e','class','org.groovedl.android.'+cls,*extra,TEST+'/androidx.test.runner.AndroidJUnitRunner'])
   need('OK (' in result and 'FAILURES' not in result and 'INSTRUMENTATION_FAILED' not in result,'instrumentation_failed')
@@ -147,6 +212,7 @@ class Runner:
    need(known(target,['target']) and known(test,['test']),'matching_target_test_pair_required')
    c=private_json(credentials);need(c.get('origin')==self.plan['endpoint']['origin'] and c.get('deployment')==self.plan['endpoint']['deployment'] and c.get('generation')==self.plan['endpoint']['generation'],'credential_endpoint_mismatch')
    need(c.get('user')==self.plan['device']['user'] and re.fullmatch('G_[a-zA-Z0-9_]{8,60}',c.get('username','')),'synthetic_account_required')
+   need(c.get('routing')==self.plan['endpoint']['routing'],'credential_routing_mismatch')
    need(re.fullmatch('[a-f0-9]{64}',self.plan['endpoint'].get('operator_receipt_sha256','')),'reviewed_operator_receipt_required')
    scope=self.plan['manual_scope'];need(c.get('allowed_favourite_keys')==scope['favourite_keys'] and c.get('allowed_accounts')==scope['accounts'] and c.get('account') in scope['accounts'] and c.get('max_seconds')==scope['max_seconds'],'credential_scope_mismatch')
    # run-as syntax is validated separately on the reserved disposable emulator, never guessed on a phone.
