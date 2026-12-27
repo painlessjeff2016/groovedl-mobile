@@ -6,7 +6,7 @@ from test_phase_g_guards import g,plan,approval
 class SyntheticDevice:
  def __init__(self,installed=()):
   self.plan=plan();self.plan['device'].update(user=0,isolation='main-session-separate-package',fingerprint_sha256=g.sha(b'G_SYNTHETIC_FINGERPRINT'),normal_app={'package':g.NORMAL,'sha256':'a'*64,'signer':'b'*64,'version':13,'uid':10001})
-  self.packages=set(installed);self.identities={g.TARGET:'baseline',g.TEST:'test'};self.uid_values={g.NORMAL:10001,g.TARGET:10002,g.TEST:10003};self.override={};self.mutations=[];self.after=None
+  self.packages=set(installed);self.identities={g.TARGET:'baseline',g.TEST:'test'};self.uid_values={g.NORMAL:10001,g.TARGET:10002,g.TEST:10003};self.override={};self.listed=None;self.mutations=[];self.after=None
   self.runner=g.Runner(self.plan,'G_SYNTHETIC_ADB','G_SYNTHETIC_TOOLS');self.runner.shell=self.shell;self.runner.installed=self.installed
   self.runner.artifacts=lambda:None;self.runner.endpoint=lambda:None;self.runner.operator_receipt=lambda:None
  def installed(self,package):
@@ -19,7 +19,7 @@ class SyntheticDevice:
   if args==('am','get-current-user'):return '0'
   if args==('pm','list','users'):return 'UserInfo{0:Synthetic:13} running\nUserInfo{10:Other:10}'
   if args[:4]==('pm','list','packages','--user'):
-   return '\n'.join('package:'+p for p in sorted(self.packages)) if args[4]==0 else ''
+   return '\n'.join('package:'+p for p in sorted(self.packages if self.listed is None else self.listed)) if args[4]==0 else ''
   if args[:4]==('pm','list','packages','-U'):
    prefix=args[-1]
    if prefix in self.override:
@@ -91,7 +91,7 @@ class UIDEvidence(unittest.TestCase):
    self.assertEqual(expected,len(f.mutations));f.check()
  def test_post_install_and_upgrade_evidence_failure_is_partial_and_stops(self):
   for action,initial,fault_at in [('install-baseline',(),1),('install-baseline',(),2),('upgrade',(g.TARGET,g.TEST),1)]:
-   for fault in ['empty','bare','duplicate','collision','io']:
+   for fault in ['empty','bare','duplicate','collision','contradictory-absence','wrong-user','non-app','query-disagreement','missing-normal','io']:
     with self.subTest(action=action,after=fault_at,fault=fault):
      f=SyntheticDevice(initial)
      def after(frame):
@@ -100,6 +100,11 @@ class UIDEvidence(unittest.TestCase):
       elif fault=='bare':frame.override[g.TARGET]='package:'+g.TARGET
       elif fault=='duplicate':frame.override[g.TARGET]='package:'+g.TARGET+' uid:10002\npackage:'+g.TARGET+' uid:10002'
       elif fault=='collision':frame.uid_values[g.TEST]=frame.uid_values[g.TARGET]
+      elif fault=='contradictory-absence':frame.listed=frame.packages-{g.TEST if fault_at==2 else g.TARGET}
+      elif fault=='wrong-user':frame.uid_values[g.TARGET]=110002
+      elif fault=='non-app':frame.uid_values[g.TARGET]=20000
+      elif fault=='query-disagreement':frame.override[g.NORMAL]='package:'+g.NORMAL+' uid:10001'
+      elif fault=='missing-normal':frame.override[g.NORMAL]=''
       else:frame.override[g.TARGET]=OSError('G_SYNTHETIC_PRIVATE_ERROR_DO_NOT_PRINT')
      f.after=after;a=approval(f.plan);a['actions']=[action];out=io.StringIO()
      argv=['physical_runner.py',action,'--plan','G_PRIVATE_PLAN','--approval','G_PRIVATE_APPROVAL','--confirm-plan-sha',a['plan_sha256'],'--adb','G_SYNTHETIC_ADB','--build-tools','G_SYNTHETIC_TOOLS']
