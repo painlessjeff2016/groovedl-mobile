@@ -1,5 +1,10 @@
 # Phase G physical pilot — preparation only, NO-GO
 
+> Pending source amendment: [credential-free TLS bootstrap](PHASE_G_TLS_BOOTSTRAP.md)
+> separates installation/probe from the later pilot. Schema-2 plans and the old
+> full-runner install command are not executable under the proposed new tooling.
+> No source amendment or physical action is self-approved by this document.
+
 This checklist does not authorize deployment, installation, a hardware test, or
 synchronization. Complete the separate independent reviews of the normal staging
 run and the complete native receipt first. Keep all plan/approval booleans false;

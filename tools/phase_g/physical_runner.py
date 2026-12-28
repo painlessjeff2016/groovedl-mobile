@@ -3,7 +3,7 @@
 No reset/uninstall/trust modification/ADB reverse/arbitrary instrumentation path exists.
 Private plan + independent acceptance + owner confirmation are all required for actions.
 """
-import argparse,hashlib,http.client,ipaddress,json,os,re,shlex,socket,ssl,stat,subprocess,tempfile,time,urllib.parse
+import sys,argparse,hashlib,http.client,ipaddress,json,os,re,shlex,socket,ssl,stat,subprocess,tempfile,time,urllib.parse
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 TARGET='org.groovedl.android.physicalpilot'
@@ -70,8 +70,8 @@ def reviewed_addresses(origin,routing,values):
  addresses={ipaddress.ip_address(v) for v in values}
  need(addresses and (addresses<=pins if pins is not None else all(private_address(str(v)) for v in addresses)),'endpoint_dns_outside_reviewed_route')
  return sorted(str(a) for a in addresses)
-def approved(plan,approval,action,confirmation,now=None):
- need(action in ACTIONS and action!='plan','invalid_action')
+def approved(plan,approval,action,confirmation,now=None,allowed_actions=ACTIONS):
+ need(action in allowed_actions and action!='plan','invalid_action')
  need(approval.get('schema')==1 and approval.get('plan_sha256')==sha(json.dumps(plan,sort_keys=True,separators=(',',':')).encode()),'approval_plan_mismatch')
  need(confirmation==approval['plan_sha256'],'explicit_owner_plan_confirmation_required')
  need(approval.get('source_commit')==plan['source_commit'] and approval.get('independent_acceptance') is True and approval.get('owner_device_endpoint_go') is True,'independent_and_owner_go_required')
@@ -80,7 +80,7 @@ def approved(plan,approval,action,confirmation,now=None):
  need(type(expires) is int and now<expires<=now+86400,'approval_expired_or_unbounded')
  need(action in approval.get('actions',[]),'action_not_approved')
 def validate_plan(plan):
- need(isinstance(plan,dict) and plan.get('schema')==2 and plan.get('server_commit')==PIN and re.fullmatch('[a-f0-9]{40}',plan.get('source_commit','')),'source_pin_required')
+ need(isinstance(plan,dict) and plan.get('schema') in [2,3] and plan.get('server_commit')==PIN and re.fullmatch('[a-f0-9]{40}',plan.get('source_commit','')),'source_pin_required')
  need(plan.get('baseline_source')==BASELINE and plan.get('synthetic_only') is True and plan.get('live_sync_allowed') is False,'synthetic_gated_plan_required')
  d=plan.get('device',{});need(isinstance(d,dict),'device_policy_required');need(d.get('serial') and not d['serial'].startswith('emulator-'),'explicit_physical_serial_required')
  need(type(d.get('user')) is int and d['user']>=0,'explicit_user_required')
@@ -96,19 +96,37 @@ def validate_plan(plan):
  routing_policy(endpoint['origin'],endpoint.get('routing'))
  if endpoint['routing']['mode']=='tailscale-node':
   need(isinstance(endpoint.get('operator_receipt_path'),str) and Path(endpoint['operator_receipt_path']).is_absolute() and re.fullmatch('[a-f0-9]{64}',endpoint.get('operator_receipt_sha256','')),'bound_operator_receipt_required')
- need(endpoint.get('normal_tls_go') is True and endpoint.get('staging_independently_reviewed') is True,'trusted_private_staging_not_ready')
+ bootstrap=plan.get('schema')==3 and plan.get('purpose')=='tls-bootstrap'
+ if plan.get('schema')==3:need(plan.get('purpose') in ['tls-bootstrap','synthetic-pilot'],'explicit_plan_purpose_required')
+ need(endpoint.get('staging_independently_reviewed') is True,'trusted_private_staging_not_ready')
+ need(endpoint.get('normal_tls_go') is (False if bootstrap else True),'explicit_android_tls_stage_required')
  for name in ['deployment','generation']:need(re.fullmatch('[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}',endpoint.get(name,'')),'dataset_identity_required')
  need(re.fullmatch('sha256:[a-f0-9]{64}',endpoint.get('image','')),'reviewed_staging_image_required')
+ if bootstrap:
+  need(set(plan)=={'schema','purpose','source_commit','server_commit','baseline_source','synthetic_only','live_sync_allowed','device','endpoint','artifacts','bootstrap_seconds'},'bootstrap_fields_must_be_credential_free')
+  need(type(plan.get('bootstrap_seconds')) is int and 30<=plan['bootstrap_seconds']<=120,'bounded_bootstrap_required')
+  need(set(endpoint)=={'origin','deployment','generation','image','normal_tls_go','staging_independently_reviewed','routing','operator_receipt_path','operator_receipt_sha256'},'bootstrap_endpoint_fields_required')
+  need(set(d)=={'serial','user','isolation','fingerprint_sha256'}|({'normal_app'} if d['isolation']=='main-session-separate-package' else set()),'bootstrap_device_fields_required')
+  need(all(set(a)=={'path','package','sha256','version','signer'} for a in plan.get('artifacts',{}).values()),'bootstrap_artifact_fields_required')
+  need(endpoint['routing']['mode']=='tailscale-node','bootstrap_exact_tailnet_required')
+ else:
+  if plan.get('schema')==3:
+   proof=plan.get('tls_receipt',{});need(set(proof)=={'path','sha256'} and isinstance(proof['path'],str) and Path(proof['path']).is_absolute() and re.fullmatch('[a-f0-9]{64}',proof['sha256']),'successful_android_tls_receipt_required')
+  validate_scope(plan)
+ validate_artifacts(plan,bootstrap)
+def validate_scope(plan):
  scope=plan.get('manual_scope',{});need(scope.get('favourite_keys')==['tido:track:G_SYNTHETIC_0','tido:track:G_SYNTHETIC_1'],'exact_synthetic_favourite_allowlist_required')
  need(type(scope.get('max_seconds')) is int and 30<=scope['max_seconds']<=600,'bounded_foreground_window_required')
  accounts=scope.get('accounts');need(isinstance(accounts,list) and 1<=len(accounts)<=2 and len(set(accounts))==len(accounts) and all(isinstance(x,str) and 0<len(x)<=256 for x in accounts),'reviewed_synthetic_accounts_required')
- need(set(plan.get('artifacts',{}))=={'baseline','target','test'},'exact_artifact_pair_and_baseline_required')
- for label in ['baseline','target','test']:
+def validate_artifacts(plan,bootstrap=False):
+ labels=['baseline','test'] if bootstrap else ['baseline','target','test']
+ need(set(plan.get('artifacts',{}))==set(labels),'exact_artifact_pair_and_baseline_required')
+ for label in labels:
   a=plan.get('artifacts',{}).get(label,{})
   need(a.get('package')==(TEST if label=='test' else TARGET),'production_or_unknown_package_refused')
   need(re.fullmatch('[a-f0-9]{64}',a.get('sha256','')) and re.fullmatch('[a-f0-9]{64}',a.get('signer','')),'artifact_hash_and_signer_required')
  need(len({a['signer'] for a in plan['artifacts'].values()})==1,'same_signer_pair_required')
- need(plan['artifacts']['baseline']['version']==plan['artifacts']['target']['version']==13,'unreviewed_version_change')
+ need(plan['artifacts']['baseline']['version']==13 and (bootstrap or plan['artifacts']['target']['version']==13),'unreviewed_version_change')
 def command(args,input=None):
  p=subprocess.run([str(a) for a in args],input=input,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120)
  need(p.returncode==0,'local_tool_or_device_command_failed');return p.stdout.decode()
@@ -128,7 +146,7 @@ def artifact(path,tools,test=False):
    if name.endswith('.dex'):
     data=z.read(name)
     banned=[b'PhaseEFixture',b'PhaseFProductTest',b'PhaseFRestartProbe',b'PhaseGCoexistenceProbe',b'X-Phase-E-Nonce',b'/_phase_e/',b'https://localhost:1844']
-    if not test:banned += [b'PhaseGPhysicalPilotTest',b'PhaseGUpgradeTest',b'PhaseGPrivatePolicy']
+    if not test:banned += [b'PhaseGPhysicalPilotTest',b'PhaseGUpgradeTest',b'PhaseGPrivatePolicy',b'PhaseGTlsBootstrapTest',b'PhaseGTlsBootstrap']
     need(not any(t in data for t in banned),'fixture_controller_in_wrong_apk')
  if test:
   need(re.search(r'android:targetPackage[^\n]*="'+re.escape(TARGET)+r'"',manifest),'incorrect_instrumentation_target')
@@ -205,7 +223,12 @@ class Runner:
     if path.endswith('/dataset'):need(value=={'deployment_id':e['deployment'],'generation':e['generation']},'endpoint_dataset_changed')
     else:need(value.get('contract_version')=='0.4.5-draft' and value.get('server_version')=='0.8.9-alpha.6' and value.get('mobile_sync_ready') is False,'endpoint_contract_changed')
    finally:connection.close();raw.close()
+ def tls_receipt(self):
+  if self.plan.get('schema')==3 and self.plan.get('purpose')=='synthetic-pilot':
+   from bootstrap_receipt import validate_receipt
+   proof=self.plan['tls_receipt'];raw=private_bytes(proof['path']);need(sha(raw)==proof['sha256'],'tls_receipt_changed');validate_receipt(self.plan,json.loads(raw))
  def verify(self):
+  self.tls_receipt()
   validate_plan(self.plan);need(command(['git','-C',ROOT,'rev-parse','HEAD']).strip()==self.plan['source_commit'],'runner_source_commit_changed');need(not command(['git','-C',ROOT,'status','--porcelain','--untracked-files=no']).strip(),'runner_source_dirty');self.operator_receipt();self.artifacts();self.device();
   if not self.offline_stop:self.endpoint()
   if self.expected is not None:
@@ -222,6 +245,7 @@ class Runner:
  def execute(self,action,credentials=None):
   self.offline_stop=action=='stop';self.verify();target=self.installed(TARGET);test=self.installed(TEST);self.expected={TARGET:target,TEST:test};a=self.plan['artifacts'];user=str(self.plan['device']['user'])
   def known(value,names):return value is not None and any(all(value[k]==a[n][k] for k in value) for n in names)
+  if self.plan.get('schema')==3:need(self.plan.get('purpose')=='synthetic-pilot' and action!='install-baseline','bootstrap_install_only_in_bootstrap_runner')
   if action=='install-baseline':
    need(target is None and test is None,'refuse_existing_package_for_initial_install')
    self.step(['install','--user',user,a['baseline']['path']]);self.expected[TARGET]={k:a['baseline'][k] for k in ['sha256','package','version','signer']};self.step(['install','--user',user,a['test']['path']]);self.expected[TEST]={k:a['test'][k] for k in ['sha256','package','version','signer']};self.verify()
@@ -256,7 +280,7 @@ class Runner:
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=ACTIONS);p.add_argument('--plan',type=Path,required=True);p.add_argument('--approval',type=Path);p.add_argument('--confirm-plan-sha',default='');p.add_argument('--adb',type=Path,required=True);p.add_argument('--build-tools',type=Path,required=True);p.add_argument('--credentials',type=Path);p.add_argument('--offline',action='store_true');p.add_argument('--evidence-out',type=Path);a=p.parse_args();os.umask(0o077);authorized=False
  try:
-  plan=private_json(a.plan);validate_plan(plan);runner=Runner(plan,a.adb,a.build_tools);runner.artifacts()
+  plan=private_json(a.plan);validate_plan(plan);need(plan.get('schema')==3 and plan.get('purpose')=='synthetic-pilot','staged_pilot_plan_required');runner=Runner(plan,a.adb,a.build_tools);runner.artifacts()
   if a.action=='plan':
    if not a.offline:runner.verify()
    print(json.dumps({'status':'PLAN_ONLY','device_change':False,'plan_sha256':sha(json.dumps(plan,sort_keys=True,separators=(',',':')).encode()),'physical_execution':'NOT_RUN'}));return
@@ -269,4 +293,6 @@ def main():
  except (Blocked,ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError) as failure:
   # No exception repr: it may contain a private serial/origin/password or command args.
   print(json.dumps({'status':'BLOCKED','action':a.action,'device_change_authorized':authorized,'physical_execution':'UNKNOWN_PARTIAL_EXECUTION_VERIFY_AND_STOP' if authorized else 'NOT_RUN','reason':str(failure) if isinstance(failure,Blocked) else 'local_preflight_or_execution_error'}));raise SystemExit(2)
-if __name__=='__main__':main()
+if __name__=='__main__':
+ sys.modules['physical_runner']=sys.modules[__name__]
+ main()

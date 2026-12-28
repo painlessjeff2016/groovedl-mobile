@@ -1,0 +1,48 @@
+{
+  "schema": 3,
+  "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "server_commit": "fe5ed58d7b0b38e69e45e6a6bfd42eaeb43c11bb",
+  "baseline_source": "1b582ad6eff45bf225bc30da16dad768b5fd8652",
+  "synthetic_only": true,
+  "live_sync_allowed": false,
+  "device": {
+    "serial": "G_SYNTHETIC_SERIAL",
+    "user": 10,
+    "isolation": "dedicated-user",
+    "fingerprint_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "endpoint": {
+    "routing": {
+      "mode": "tailscale-node",
+      "addresses": [
+        "100.64.12.34"
+      ]
+    },
+    "origin": "https://pilot.synthetic-tail.ts.net:9443",
+    "deployment": "00000000-0000-4000-8000-000000000010",
+    "generation": "00000000-0000-4000-8000-000000000011",
+    "image": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "normal_tls_go": false,
+    "staging_independently_reviewed": true,
+    "operator_receipt_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "operator_receipt_path": "/G_PRIVATE_RECEIPT"
+  },
+  "artifacts": {
+    "baseline": {
+      "path": "baseline.apk",
+      "package": "org.groovedl.android.physicalpilot",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "version": 13,
+      "signer": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    "test": {
+      "path": "test.apk",
+      "package": "org.groovedl.android.physicalpilot.test",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "version": 13,
+      "signer": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    }
+  },
+  "purpose": "tls-bootstrap",
+  "bootstrap_seconds": 120
+}

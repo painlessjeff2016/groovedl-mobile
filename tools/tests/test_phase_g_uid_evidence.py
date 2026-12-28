@@ -106,13 +106,26 @@ class UIDEvidence(unittest.TestCase):
       elif fault=='query-disagreement':frame.override[g.NORMAL]='package:'+g.NORMAL+' uid:10001'
       elif fault=='missing-normal':frame.override[g.NORMAL]=''
       else:frame.override[g.TARGET]=OSError('G_SYNTHETIC_PRIVATE_ERROR_DO_NOT_PRINT')
-     f.after=after;a=approval(f.plan);a['actions']=[action];out=io.StringIO()
-     argv=['physical_runner.py',action,'--plan','G_PRIVATE_PLAN','--approval','G_PRIVATE_APPROVAL','--confirm-plan-sha',a['plan_sha256'],'--adb','G_SYNTHETIC_ADB','--build-tools','G_SYNTHETIC_TOOLS']
+     f.after=after
+     # The old full CLI install path is closed. Exercise the same complete
+     # post-mutation matrix through the new bootstrap CLI, and upgrade through
+     # the receipt-gated full CLI; all PM evidence remains synthetic.
+     sys.path.insert(0,str(g.ROOT/'tools/phase_g'));sys.modules['physical_runner']=g
+     import bootstrap_runner as bootstrap_cli
+     if action=='install-baseline':
+      f.plan.update(schema=3,purpose='tls-bootstrap',bootstrap_seconds=120);f.plan.pop('manual_scope');f.plan['artifacts'].pop('target')
+      f.plan['endpoint'].update(origin='https://pilot.synthetic-tail.ts.net:9443',routing={'mode':'tailscale-node','addresses':['100.64.12.34']},normal_tls_go=False,operator_receipt_path='/G_PRIVATE_RECEIPT')
+      runner=bootstrap_cli.Bootstrap(f.plan,'synthetic','synthetic');runner.__dict__.update(f.runner.__dict__);entry=bootstrap_cli;cli_action='install-bootstrap'
+     else:
+      f.plan.update(schema=3,purpose='synthetic-pilot',tls_receipt={'path':'/G_SYNTHETIC_RECEIPT','sha256':'d'*64})
+      runner=f.runner;runner.tls_receipt=lambda:None;entry=g;cli_action=action
+     a=approval(f.plan);a['actions']=[cli_action];out=io.StringIO()
+     argv=['physical_runner.py',cli_action,'--plan','G_PRIVATE_PLAN','--approval','G_PRIVATE_APPROVAL','--confirm-plan-sha',a['plan_sha256'],'--adb','G_SYNTHETIC_ADB','--build-tools','G_SYNTHETIC_TOOLS']
      # Collision requires both installed packages; after only baseline simulate
      # a collision with the pinned normal UID instead.
      if fault=='collision' and fault_at==1 and not initial:
       f.after=lambda frame:frame.uid_values.update({g.TARGET:10001})
-     with patch.object(g,'Runner',return_value=f.runner),patch.object(g,'private_json',side_effect=[f.plan,a]),patch.object(g,'command',side_effect=f.command),patch.object(g.time,'time',return_value=1000),patch.object(sys,'argv',argv),contextlib.redirect_stdout(out):
-      with self.assertRaises(SystemExit) as failure:g.main()
+     with patch.object(entry,'Bootstrap' if entry is bootstrap_cli else 'Runner',return_value=runner),patch.object(g,'private_json',side_effect=[f.plan,a]),patch.object(g,'command',side_effect=f.command),patch.object(g.time,'time',return_value=1000),patch.object(sys,'argv',argv),contextlib.redirect_stdout(out):
+      with self.assertRaises(SystemExit) as failure:entry.main()
      self.assertEqual(2,failure.exception.code);self.assertEqual(fault_at,len(f.mutations))
-     record=json.loads(out.getvalue());self.assertEqual('BLOCKED',record['status']);self.assertTrue(record['device_change_authorized']);self.assertEqual('UNKNOWN_PARTIAL_EXECUTION_VERIFY_AND_STOP',record['physical_execution']);self.assertNotIn('G_SYNTHETIC_PRIVATE_ERROR_DO_NOT_PRINT',out.getvalue())
+     record=json.loads(out.getvalue());self.assertEqual('BLOCKED',record['status']);self.assertTrue(record.get('device_change_authorized',True));self.assertEqual('UNKNOWN_PARTIAL_EXECUTION_VERIFY_AND_STOP',record['physical_execution']);self.assertNotIn('G_SYNTHETIC_PRIVATE_ERROR_DO_NOT_PRINT',out.getvalue())

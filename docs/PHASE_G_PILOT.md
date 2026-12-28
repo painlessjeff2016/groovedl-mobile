@@ -1,5 +1,10 @@
 # Phase G: isolated staging and physical synthetic preparation
 
+> Pending source amendment: [credential-free TLS bootstrap](PHASE_G_TLS_BOOTSTRAP.md)
+> separates installation/probe from the later pilot. Schema-2 plans and the old
+> full-runner install command are not executable under the proposed new tooling.
+> No source amendment or physical action is self-approved by this document.
+
 Status: **NO-GO for physical installation and real data** until independent review,
 a confirmed private endpoint with normal platform trust, and an explicit owner
 plan approval. Normal staging on the adopted pin must pass before physical planning. Emulator/browser results are not physical acceptance.

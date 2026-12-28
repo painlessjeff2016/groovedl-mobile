@@ -1,5 +1,10 @@
 # Phase G scope amendment candidate
 
+> Pending source amendment: [credential-free TLS bootstrap](PHASE_G_TLS_BOOTSTRAP.md)
+> separates installation/probe from the later pilot. Schema-2 plans and the old
+> full-runner install command are not executable under the proposed new tooling.
+> No source amendment or physical action is self-approved by this document.
+
 Status: proposed implementation awaiting independent scope/source acceptance.
 Base Android cb14ca1; server fe5ed58 / 0.4.5-draft unchanged. No installation,
 production data access, live synchronization, release or main merge authorized.
