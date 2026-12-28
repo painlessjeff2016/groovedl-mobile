@@ -25,6 +25,7 @@ EXPECTED = {
     'g_main_session_preservation_checks': 2,
     'g_main_session_fixture_seeds': 1,
     'g_positive_uid_inventory_checks': 6,
+    'g_bootstrap_initialization_checks': 1,
 }
 NORMAL = 'org.groovedl.android'
 TARGET = NORMAL + '.physicalpilot'
@@ -72,7 +73,7 @@ def verify(receipt, android_commit):
         for package, uid in values.items():
             need(stable.get(package, uid) == uid, 'UID changed during upgrade')
             stable[package] = uid
-    return {'native_methods_and_verifiers': counts['native_method_executions'] + counts['ad_foundation_methods'] + counts['ad_process_verifiers'] + counts['g_disposable_upgrade_checks'] + counts['g_main_session_preservation_checks'], 'uid_inventory_checks': len(inventories), 'additional_fixture_seeds_excluded': counts['g_main_session_fixture_seeds'], 'held_seeds_excluded': counts['held_seeds'] + counts['ad_held_seeds'], 'network_schema_validated': counts['network_schema_validated'], 'physical': 'NOT_RUN'}
+    return {'native_methods_and_verifiers': counts['native_method_executions'] + counts['ad_foundation_methods'] + counts['ad_process_verifiers'] + counts['g_disposable_upgrade_checks'] + counts['g_main_session_preservation_checks'] + counts['g_bootstrap_initialization_checks'], 'uid_inventory_checks': len(inventories), 'additional_fixture_seeds_excluded': counts['g_main_session_fixture_seeds'], 'held_seeds_excluded': counts['held_seeds'] + counts['ad_held_seeds'], 'network_schema_validated': counts['network_schema_validated'], 'physical': 'NOT_RUN'}
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

@@ -26,6 +26,11 @@ class Bootstrap(g.Runner):
   if not self.offline_stop:self.endpoint()
   g.need(time.monotonic()<self.deadline and time.time()<getattr(self,'approval_expires',float('inf')),'bootstrap_window_expired')
   return result
+ def instrument(self,cls,extra=()):
+  g.need(cls=='PhaseGTlsBootstrapTest' and list(extra)==['-e','phaseGTlsBootstrap','confirmed'],'dedicated_bootstrap_probe_only')
+  result=self.step(['shell','am','instrument','-w','--user',str(self.plan['device']['user']),'-e','class','org.groovedl.android.PhaseGTlsBootstrapTest',*extra,g.TEST+'/org.groovedl.android.PhaseGTlsBootstrapRunner'])
+  g.need('OK (2 tests)' in result and 'FAILURES' not in result and 'INSTRUMENTATION_FAILED' not in result,'bootstrap_instrumentation_failed')
+  return result
  def execute_bootstrap(self,action):
   self.offline_stop=action=='stop';self.verify()
   target=self.installed(g.TARGET);test=self.installed(g.TEST);a=self.plan['artifacts']

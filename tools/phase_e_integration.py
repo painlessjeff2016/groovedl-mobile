@@ -237,8 +237,13 @@ def main():
             def gtest(klass,mode,name):
                 args2=[adb,'-s',args.serial,'shell','am','instrument','-w','-e','class','org.groovedl.android.'+klass]
                 if mode:args2+=['-e','phaseGUpgrade',mode]
-                args2+=[test+'/androidx.test.runner.AndroidJUnitRunner'];command(args2,name)
+                args2+=[test+'/org.groovedl.android.PhaseGTlsBootstrapRunner'];command(args2,name)
                 raw=(root/name).read_text();assert 'OK (1 test)' in raw and 'FAILURES' not in raw
+            # Dedicated bootstrap runner suppresses only the isolated Application's
+            # music/provider/vault initialization; no endpoint or credentials.
+            command([adb,'-s',args.serial,'shell','am','instrument','-w','-e','class','org.groovedl.android.PhaseGTlsBootstrapTest#bootstrapStartsWithoutMusicOrCredentialStores','-e','phaseGTlsBootstrap','confirmed',test+'/org.groovedl.android.PhaseGTlsBootstrapRunner'],'g-bootstrap-isolation.txt')
+            assert 'OK (1 test)' in (root/'g-bootstrap-isolation.txt').read_text()
+            manifest['categories']['g_bootstrap_initialization_checks']=1
             coexistence('verify','g-coexistence-after-install.txt')
             gtest('PhaseGUpgradeTest','seed','g-upgrade-seed.txt')
             device('shell','am','force-stop',target);uid_inventory('before-upgrade',{target,test})

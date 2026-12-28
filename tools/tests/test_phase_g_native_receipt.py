@@ -23,7 +23,7 @@ def fixture():
 
 class ReceiptTests(unittest.TestCase):
     def test_full_receipt_counts_exclude_held_seeds(self):
-        self.assertEqual(v.verify(fixture(), SHA)['native_methods_and_verifiers'], 146)
+        self.assertEqual(v.verify(fixture(), SHA)['native_methods_and_verifiers'], 147)
         self.assertEqual(v.verify(fixture(), SHA)['held_seeds_excluded'], 14)
         self.assertEqual(v.verify(fixture(), SHA)['uid_inventory_checks'], 6)
     def test_wrong_pin_partial_run_failure_or_unclean_state_rejected(self):

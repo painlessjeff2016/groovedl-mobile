@@ -8,7 +8,7 @@ android {
         targetSdk = 36
         versionCode = providers.gradleProperty("groovedlVersionCode").orNull?.toInt() ?: 13
         versionName = providers.gradleProperty("groovedlVersionName").orNull ?: "0.1.0-alpha13"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = if(providers.gradleProperty("groovedlTestBuildType").orNull=="physicalPilot") "org.groovedl.android.PhaseGTlsBootstrapRunner" else "androidx.test.runner.AndroidJUnitRunner"
     }
     buildTypes {
         create("physicalPilot") {

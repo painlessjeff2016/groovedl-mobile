@@ -65,8 +65,13 @@ probe startup cannot reset it. Configuration and fixed receipt are the only new
 pilot-sandbox files; “music_data_writes: false” excludes those tooling files,
 never claims zero filesystem activity. No normal-app storage or provider/server
 credential vault is opened, and no music database, seed or UI is opened by probe.
-The baseline application's ordinary process initialization remains isolated to
-its distinct UID and provider networking remains blocked by the audited overlay.
+The physical-only audited PhaseGTlsBootstrapRunner suppresses only the pilot
+Application.onCreate during bootstrap. It requires the fixed probe class/flag;
+all other physical instrumentation delegates to ordinary startup. Normal
+distribution instrumentation continues to use AndroidJUnitRunner. A dedicated disposable-emulator
+check verifies library/account/playback remain uninitialized and no pilot music
+databases exist. Android attaches the isolated Application and platform providers;
+no normal-app process or private data is involved.
 
 ## App-level TLS probe
 

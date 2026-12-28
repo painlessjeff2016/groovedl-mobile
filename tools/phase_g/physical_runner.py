@@ -146,10 +146,11 @@ def artifact(path,tools,test=False):
    if name.endswith('.dex'):
     data=z.read(name)
     banned=[b'PhaseEFixture',b'PhaseFProductTest',b'PhaseFRestartProbe',b'PhaseGCoexistenceProbe',b'X-Phase-E-Nonce',b'/_phase_e/',b'https://localhost:1844']
-    if not test:banned += [b'PhaseGPhysicalPilotTest',b'PhaseGUpgradeTest',b'PhaseGPrivatePolicy',b'PhaseGTlsBootstrapTest',b'PhaseGTlsBootstrap']
+    if not test:banned += [b'PhaseGPhysicalPilotTest',b'PhaseGUpgradeTest',b'PhaseGPrivatePolicy',b'PhaseGTlsBootstrapTest',b'PhaseGTlsBootstrap',b'PhaseGTlsBootstrapRunner']
     need(not any(t in data for t in banned),'fixture_controller_in_wrong_apk')
  if test:
   need(re.search(r'android:targetPackage[^\n]*="'+re.escape(TARGET)+r'"',manifest),'incorrect_instrumentation_target')
+  need(len(re.findall(r'android:targetPackage',manifest))==1 and re.search(r'android:name[^\n]*="org\.groovedl\.android\.PhaseGTlsBootstrapRunner"',manifest),'audited_physical_runner_required')
   need('android:authorities' not in manifest,'instrumentation_provider_forbidden')
  else:
   authorities=re.findall(r'android:authorities[^\n]*?="([^"]+)"',manifest)
@@ -239,7 +240,7 @@ class Runner:
   self.operator_receipt();self.device()
   return result
  def instrument(self,cls,extra=()):
-  result=self.step(['shell','am','instrument','-w','--user',str(self.plan['device']['user']),'-e','class','org.groovedl.android.'+cls,*extra,TEST+'/androidx.test.runner.AndroidJUnitRunner'])
+  result=self.step(['shell','am','instrument','-w','--user',str(self.plan['device']['user']),'-e','class','org.groovedl.android.'+cls,*extra,TEST+'/org.groovedl.android.PhaseGTlsBootstrapRunner'])
   need('OK (' in result and 'FAILURES' not in result and 'INSTRUMENTATION_FAILED' not in result,'instrumentation_failed')
   return result
  def execute(self,action,credentials=None):
