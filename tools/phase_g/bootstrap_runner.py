@@ -19,13 +19,20 @@ class Bootstrap(g.Runner):
  def __init__(self,*args,**kwargs):
   super().__init__(*args,**kwargs);self.deadline=time.monotonic()+self.plan['bootstrap_seconds']
  def verify(self):
-  g.need(time.monotonic()<self.deadline and time.time()<getattr(self,'approval_expires',float('inf')),'bootstrap_window_expired')
+  g.need(time.monotonic()<self.deadline,'bootstrap_window_expired')
+  if self.authorization is not None:self.check_window()
   super().verify()
+  if self.authorization is not None:self.check_window()
+  g.need(time.monotonic()<self.deadline,'bootstrap_window_expired')
+ def authorize(self,approval,action,confirmation):authorize(self.plan,approval,action,confirmation)
  def step(self,args,input=None):
-  result=super().step(args,input)
-  if not self.offline_stop:self.endpoint()
-  g.need(time.monotonic()<self.deadline and time.time()<getattr(self,'approval_expires',float('inf')),'bootstrap_window_expired')
-  return result
+  try:
+   result=super().step(args,input)
+   if not self.offline_stop:self.endpoint()
+   self.check_window()
+   return result
+  except BaseException:
+   self.halted=True;raise
  def instrument(self,cls,extra=()):
   g.need(cls=='PhaseGTlsBootstrapTest' and list(extra)==['-e','phaseGTlsBootstrap','confirmed'],'dedicated_bootstrap_probe_only')
   result=self.step(['shell','am','instrument','-w','--user',str(self.plan['device']['user']),'-e','class','org.groovedl.android.PhaseGTlsBootstrapTest',*extra,g.TEST+'/org.groovedl.android.PhaseGTlsBootstrapRunner'])
@@ -52,7 +59,7 @@ class Bootstrap(g.Runner):
   g.need(self.deadline-time.monotonic()>=30,'insufficient_probe_window')
   self.step(['shell','-T',shlex.join(['run-as',g.TARGET,'--user',str(cfg['user']),'sh','-c','umask 077; mkdir -p no_backup/phase-g; test ! -e no_backup/phase-g/tls-bootstrap.json && cat > no_backup/phase-g/tls-bootstrap.json'])],json.dumps(cfg).encode())
   self.instrument('PhaseGTlsBootstrapTest',['-e','phaseGTlsBootstrap','confirmed'])
-  self.verify();probe=json.loads(self.shell('run-as',g.TARGET,'--user',cfg['user'],'cat','no_backup/phase-g/tls-bootstrap-receipt.json'));validate_probe(probe,digest(self.plan));self.verify()
+  self.verify();probe=json.loads(self.shell('run-as',g.TARGET,'--user',cfg['user'],'cat','no_backup/phase-g/tls-bootstrap-receipt.json'));validate_probe(probe,digest(self.plan));self.complete()
   return {'schema':1,'bootstrap_plan':self.plan,'bootstrap_plan_sha256':digest(self.plan),'probe':probe,'completed_at':int(time.time()),'status':'PASS'}
 
 def main():
@@ -68,9 +75,7 @@ def main():
    if not a.offline:runner.verify()
    print(json.dumps({'status':'PLAN_ONLY','plan_sha256':digest(plan),'device_change':False}));return
   g.need(not a.offline and a.approval,'independent_and_owner_go_required')
-  approval=g.private_json(a.approval);authorize(plan,approval,a.action,a.confirm_plan_sha)
-  # Deadline is both monotonic and bound to approval; no per-command renewal.
-  runner.approval_expires=approval['expires_at'];runner.deadline=min(runner.deadline,time.monotonic()+approval['expires_at']-time.time())
+  approval=g.private_json(a.approval);runner.bind_approval(approval,a.action,a.confirm_plan_sha)
   if a.action=='probe-tls':
    g.need(a.receipt_out and a.receipt_out.parent.resolve()==a.plan.parent.resolve(),'private_receipt_destination_required')
    # Reserve output before any phone mutation; never clobber previous proof or symlink.
@@ -79,10 +84,12 @@ def main():
   try:
    authorized=True;record=runner.execute_bootstrap(a.action)
    if record is not None:
-    with os.fdopen(fd,'w') as out:fd=None;json.dump(record,out,sort_keys=True);out.flush();os.fsync(out.fileno())
+    reserved=fd;fd=None;runner.publish_record(a.receipt_out,record,reserved)
+   else:runner.complete();runner.check_window()
    print(json.dumps({'status':'PASS','action':a.action,'credentials_sent':False,'live_sync_allowed':False}))
   finally:
    if fd is not None:os.close(fd) # Empty/partial output is retained as failed-attempt evidence.
  except (g.Blocked,ValueError,OSError,KeyError,TypeError,g.subprocess.SubprocessError):
   print(json.dumps({'status':'BLOCKED','physical_execution':'UNKNOWN_PARTIAL_EXECUTION_VERIFY_AND_STOP' if authorized else 'NOT_RUN'}));raise SystemExit(2)
 if __name__=='__main__':main()
+

@@ -11,6 +11,8 @@ def plan():
  'endpoint':{'routing':{'mode':'rfc1918-ula'},'origin':'https://staging.example.org:9443','deployment':'00000000-0000-4000-8000-000000000010','generation':'00000000-0000-4000-8000-000000000011','image':'sha256:'+'c'*64,'normal_tls_go':True,'staging_independently_reviewed':True,'operator_receipt_sha256':'d'*64},
  'artifacts':{name:{'path':name+'.apk','package':g.TEST if name=='test' else g.TARGET,'sha256':str(i)*64,'version':13,'signer':'f'*64} for i,name in enumerate(['baseline','target','test'],1)}}
 def approval(p):return {'schema':1,'source_commit':p['source_commit'],'plan_sha256':g.sha(json.dumps(p,sort_keys=True,separators=(',',':')).encode()),'independent_acceptance':True,'owner_device_endpoint_go':True,'review_url':'https://github.com/painlessjeff2016/GrooveDL-Server/issues/1#issuecomment-123','expires_at':1100,'actions':['upgrade','stop']}
+def grant(r,action):
+ a=approval(r.plan);a.update(expires_at=int(time.time())+60,actions=[action]);r.bind_approval(a,action,a['plan_sha256'])
 class Guards(unittest.TestCase):
  def test_complete_synthetic_plan_is_structurally_valid(self):g.validate_plan(plan())
  def test_dispatch_scope_is_exact_and_time_bounded(self):
@@ -55,7 +57,7 @@ class Guards(unittest.TestCase):
    p.chmod(0o600);self.assertEqual({},g.private_json(p));link=Path(d)/'link';link.symlink_to(p)
    with self.assertRaises((g.Blocked,OSError)):g.private_json(link)
  def test_each_step_rechecks_device_and_no_command_runs_after_mismatch(self):
-  p=plan();r=g.Runner(p,'adb','tools');calls=[]
+  p=plan();r=g.Runner(p,'adb','tools');calls=[];grant(r,'upgrade')
   r.verify=lambda:calls.append('verify');r.operator_receipt=lambda:None;r.device=lambda:calls.append('post-check')
   with patch.object(g,'command',side_effect=lambda *a,**k:calls.append('command') or ''):
    r.step(['install','test.apk']);self.assertEqual(['verify','command','post-check'],calls)
@@ -100,3 +102,4 @@ class Guards(unittest.TestCase):
   p=plan();a=approval(p)
   for action in ['clear','uninstall','reboot','trust-all','arbitrary-class']:
    with self.assertRaises(g.Blocked):g.approved(p,a,action,a['plan_sha256'],now=1000)
+

@@ -1,7 +1,7 @@
 """Fail-closed package/UID evidence, with synthetic PM output only. No ADB is executed."""
 import contextlib,copy,io,json,sys,unittest
 from unittest.mock import patch
-from test_phase_g_guards import g,plan,approval
+from test_phase_g_guards import g,plan,approval,grant
 
 class SyntheticDevice:
  def __init__(self,installed=()):
@@ -86,7 +86,7 @@ class UIDEvidence(unittest.TestCase):
    with self.assertRaises(g.Blocked):g.package_uids('',g.TARGET,user)
  def test_complete_install_and_upgrade_cross_check_each_successful_step(self):
   for action,installed,expected in [('install-baseline',(),2),('upgrade',(g.TARGET,g.TEST),1)]:
-   f=SyntheticDevice(installed)
+   f=SyntheticDevice(installed);grant(f.runner,action)
    with patch.object(g,'command',side_effect=f.command):f.runner.execute(action)
    self.assertEqual(expected,len(f.mutations));f.check()
  def test_post_install_and_upgrade_evidence_failure_is_partial_and_stops(self):
@@ -129,3 +129,4 @@ class UIDEvidence(unittest.TestCase):
       with self.assertRaises(SystemExit) as failure:entry.main()
      self.assertEqual(2,failure.exception.code);self.assertEqual(fault_at,len(f.mutations))
      record=json.loads(out.getvalue());self.assertEqual('BLOCKED',record['status']);self.assertTrue(record.get('device_change_authorized',True));self.assertEqual('UNKNOWN_PARTIAL_EXECUTION_VERIFY_AND_STOP',record['physical_execution']);self.assertNotIn('G_SYNTHETIC_PRIVATE_ERROR_DO_NOT_PRINT',out.getvalue())
+

@@ -3,7 +3,7 @@
 No reset/uninstall/trust modification/ADB reverse/arbitrary instrumentation path exists.
 Private plan + independent acceptance + owner confirmation are all required for actions.
 """
-import sys,argparse,hashlib,http.client,ipaddress,json,os,re,shlex,socket,ssl,stat,subprocess,tempfile,time,urllib.parse
+import sys,argparse,hashlib,http.client,ipaddress,json,math,os,re,shlex,socket,ssl,stat,subprocess,tempfile,time,urllib.parse
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2]
 TARGET='org.groovedl.android.physicalpilot'
@@ -127,8 +127,8 @@ def validate_artifacts(plan,bootstrap=False):
   need(re.fullmatch('[a-f0-9]{64}',a.get('sha256','')) and re.fullmatch('[a-f0-9]{64}',a.get('signer','')),'artifact_hash_and_signer_required')
  need(len({a['signer'] for a in plan['artifacts'].values()})==1,'same_signer_pair_required')
  need(plan['artifacts']['baseline']['version']==13 and (bootstrap or plan['artifacts']['target']['version']==13),'unreviewed_version_change')
-def command(args,input=None):
- p=subprocess.run([str(a) for a in args],input=input,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=120)
+def command(args,input=None,timeout=120):
+ p=subprocess.run([str(a) for a in args],input=input,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout)
  need(p.returncode==0,'local_tool_or_device_command_failed');return p.stdout.decode()
 def apk_identity(path,tools):
  p=Path(path);need(not p.is_symlink() and p.is_file(),'artifact_missing_or_symlink')
@@ -159,7 +159,59 @@ def artifact(path,tools,test=False):
   need('SYNTHETIC PILOT' in badging,'unmistakable_pilot_label_required')
  return identity
 class Runner:
- def __init__(self,plan,adb,tools):self.plan=plan;self.adb=Path(adb);self.tools=Path(tools);self.expected=None;self.offline_stop=False
+ def __init__(self,plan,adb,tools):
+  self.plan=plan;self.adb=Path(adb);self.tools=Path(tools);self.expected=None;self.offline_stop=False
+  self.authorization=None;self.halted=False;self.mutation_started=False
+ def bind_approval(self,approval,action,confirmation):
+  # A runner gets one immutable authorization. Reusing it never renews its budget.
+  need(self.authorization is None and not self.halted,'approval_already_bound_or_halted')
+  self.authorize(approval,action,confirmation)
+  wall=time.time();mono=time.monotonic();remaining=approval['expires_at']-wall
+  need(math.isfinite(wall) and math.isfinite(mono) and remaining>0,'approval_window_expired')
+  self.deadline=min(getattr(self,'deadline',float('inf')),mono+remaining)
+  self.authorization=(json.loads(json.dumps(approval)),action,confirmation)
+  self.check_window()
+ def authorize(self,approval,action,confirmation):approved(self.plan,approval,action,confirmation)
+ def check_window(self):
+  need(not self.halted,'runner_halted_after_failure')
+  need(self.authorization is not None,'bound_approval_required')
+  approval,action,confirmation=self.authorization
+  try:
+   wall=time.time();mono=time.monotonic()
+   need(math.isfinite(wall) and math.isfinite(mono) and wall<approval['expires_at'] and mono<self.deadline,'approval_window_expired')
+   self.authorize(approval,action,confirmation)
+   wall=time.time();mono=time.monotonic()
+   remaining=min(120,approval['expires_at']-wall,self.deadline-mono)
+   need(math.isfinite(wall) and math.isfinite(mono) and remaining>0,'approval_window_expired')
+   return remaining
+  except BaseException:
+   self.halted=True;raise
+ def mutation_budget(self):
+  remaining=self.check_window();need(remaining>0,'approval_window_expired');return remaining
+ def complete(self):
+  try:self.verify();self.check_window()
+  except BaseException:
+   self.halted=True;raise
+ def publish_record(self,path,record,reserved_fd=None):
+  # The public receipt path stays empty until serialization/fsync and all checks
+  # finish in budget. Keep the reservation; a failed attempt must not look PASS.
+  pending=None
+  try:
+   self.complete();raw=json.dumps(record,sort_keys=True).encode()
+   if reserved_fd is None:reserved_fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+   with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.g-receipt-',delete=False) as out:
+    pending=Path(out.name);out.write(raw);out.flush();os.fsync(out.fileno())
+   self.complete();self.check_window();os.replace(pending,path);pending=None
+   # If publication itself crosses the deadline, atomically restore the empty
+   # failed-attempt reservation. An already-started device action is not undone.
+   try:self.check_window()
+   except BaseException:
+    with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.g-failed-',delete=False) as out:
+     pending=Path(out.name);out.write(b'{"status":"BLOCKED","physical_execution":"UNKNOWN_PARTIAL_EXECUTION_VERIFY_AND_STOP"}');out.flush();os.fsync(out.fileno())
+    os.replace(pending,path);pending=None;raise
+  finally:
+   if reserved_fd is not None:os.close(reserved_fd)
+   if pending is not None:pending.unlink()
  def shell(self,*args):return command([self.adb,'-s',self.plan['device']['serial'],'shell',*map(shlex.quote,map(str,args))])
  def artifacts(self):
   for name,a in self.plan['artifacts'].items():
@@ -236,9 +288,16 @@ class Runner:
    for package,expected in self.expected.items():need(self.installed(package)==expected,'installed_pair_changed_between_steps')
  def step(self,args,input=None):
   # Recheck artifacts, selected user/device, cross-user isolation and endpoint before EVERY mutation.
-  self.verify();result=command([self.adb,'-s',self.plan['device']['serial'],*args],input=input)
-  self.operator_receipt();self.device()
-  return result
+  try:
+   self.check_window();self.verify()
+   argv=[self.adb,'-s',self.plan['device']['serial'],*args]
+   budget=self.mutation_budget() # Last check AFTER slow preflight; no I/O before dispatch.
+   self.mutation_started=True
+   result=command(argv,input=input,timeout=budget)
+   self.check_window();self.operator_receipt();self.device();self.check_window()
+   return result
+  except BaseException:
+   self.halted=True;raise
  def instrument(self,cls,extra=()):
   result=self.step(['shell','am','instrument','-w','--user',str(self.plan['device']['user']),'-e','class','org.groovedl.android.'+cls,*extra,TEST+'/org.groovedl.android.PhaseGTlsBootstrapRunner'])
   need('OK (' in result and 'FAILURES' not in result and 'INSTRUMENTATION_FAILED' not in result,'instrumentation_failed')
@@ -276,6 +335,7 @@ class Runner:
    # Read only this audited, fixed sanitized record. Never pull config/vault/database/raw HTTP.
    self.verify();raw=self.shell('run-as',TARGET,'--user',user,'cat','no_backup/phase-g/evidence.json')
    record=json.loads(raw);need(set(record)=={'schema','sdk','security_patch','fingerprint_sha256','keystore','screen_lock','key_invalidation','power_loss','synthetic_only'},'unexpected_evidence_fields')
+   self.complete()
    return record
   else:raise Blocked('unsupported_action')
 def main():
@@ -285,11 +345,12 @@ def main():
   if a.action=='plan':
    if not a.offline:runner.verify()
    print(json.dumps({'status':'PLAN_ONLY','device_change':False,'plan_sha256':sha(json.dumps(plan,sort_keys=True,separators=(',',':')).encode()),'physical_execution':'NOT_RUN'}));return
-  need(not a.offline and a.approval,'independent_and_owner_go_required');approved(plan,private_json(a.approval),a.action,a.confirm_plan_sha);authorized=True
+  need(not a.offline and a.approval,'independent_and_owner_go_required');runner.bind_approval(private_json(a.approval),a.action,a.confirm_plan_sha);authorized=True
   if a.action=='collect':need(a.evidence_out and not a.evidence_out.exists() and not a.evidence_out.is_symlink() and a.evidence_out.parent.resolve()==a.plan.parent.resolve(),'private_new_evidence_destination_required')
   record=runner.execute(a.action,a.credentials)
   if a.action=='collect':
-   with a.evidence_out.open('x') as out:json.dump(record,out,sort_keys=True)
+   runner.publish_record(a.evidence_out,record)
+  else:runner.complete();runner.check_window()
   print(json.dumps({'status':'WINDOW_ENDED_MATRIX_NOT_VERIFIED' if a.action=='interactive' else 'PASS','action':a.action,'synthetic_only':True,'live_sync_allowed':False}))
  except (Blocked,ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError) as failure:
   # No exception repr: it may contain a private serial/origin/password or command args.
@@ -297,3 +358,4 @@ def main():
 if __name__=='__main__':
  sys.modules['physical_runner']=sys.modules[__name__]
  main()
+

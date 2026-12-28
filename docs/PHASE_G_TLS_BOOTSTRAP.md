@@ -132,3 +132,19 @@ bounded owner GO all need independent review before physical installation.
 No destructive main-phone lock/key/power-loss test; report NOT_RUN. R1–R4 real-data
 recovery specification/acceptance remains a distinct workstream and no existing
 personal installation or production data is an input to these changes.
+# Expiration dispatch correction
+
+Both physical runners bind one exact approval once, derive a fixed monotonic
+deadline from its wall expiry (and bootstrap budget), and recheck both clocks
+after slow preflight immediately before every mutation. Command waits use the
+smaller of 120 seconds and remaining approval budget. Expiry, timeout or failed
+post-check halts that runner; an already-started action is unknown/partial, never
+claimed cancelled or rolled back. Stop still needs exact owned package identity
+and its own explicitly approved action/window; expiry does not authorize cleanup.
+
+Final readback/verification and private receipt serialization/fsync/publication
+must also complete within budget. Failed receipts must not be used as PASS proof.
+No authorization is silently extended. Regression tests use synthetic clocks and
+commands only. See [operator connectivity diagnosis](PHASE_G_OPERATOR_CONNECTIVITY.md)
+for the separate, read-only operator-PC blocker and infrastructure approval boundary.
+

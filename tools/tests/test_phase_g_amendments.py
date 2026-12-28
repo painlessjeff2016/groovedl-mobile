@@ -2,7 +2,7 @@
 import copy,http.server,json,os,socket,ssl,subprocess,sys,tempfile,threading,unittest
 from pathlib import Path
 from unittest.mock import patch
-from test_phase_g_guards import g,plan,approval,ROOT
+from test_phase_g_guards import g,plan,approval,ROOT,grant
 
 ORIGIN='https://pilot.synthetic-tail.ts.net:9443'
 ROUTE={'mode':'tailscale-node','addresses':['100.64.12.34','fd7a:115c:a1e0::1234']}
@@ -73,7 +73,7 @@ class Amendments(unittest.TestCase):
    old=r.shell;r.shell=lambda *args:'package:'+g.TARGET if args[:5]==('pm','list','packages','--user',10) else old(*args)
    with self.assertRaisesRegex(g.Blocked,'target_shared_with_another_user'):r.device()
  def test_main_session_identity_drift_after_command_stops_the_action(self):
-  p=plan();p['device'].update(user=0,isolation='main-session-separate-package');r=g.Runner(p,'adb','tools');events=[]
+  p=plan();p['device'].update(user=0,isolation='main-session-separate-package');r=g.Runner(p,'adb','tools');events=[];grant(r,'upgrade')
   r.verify=lambda:events.append('preflight');r.operator_receipt=lambda:events.append('receipt')
   def changed():events.append('post-device');raise g.Blocked('normal_app_identity_changed')
   r.device=changed
@@ -138,3 +138,4 @@ class ActualTLS(unittest.TestCase):
       with self.assertRaises(ssl.SSLError):r.endpoint()
      self.assertEqual([],seen)
     finally:server.shutdown()
+

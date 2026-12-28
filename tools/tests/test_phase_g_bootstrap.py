@@ -2,7 +2,7 @@
 import copy,importlib.util,json,sys,tempfile,time,unittest
 from pathlib import Path
 from unittest.mock import patch
-from test_phase_g_guards import g,plan,approval
+from test_phase_g_guards import g,plan,approval,grant
 sys.path.insert(0,str(g.ROOT/'tools/phase_g'))
 sys.modules['physical_runner']=g
 import bootstrap_runner as b
@@ -78,7 +78,7 @@ class BootstrapGuards(unittest.TestCase):
   for fault_at in [1,2]:
    for fault in ['empty','bare','duplicate','collision','wrong-user','non-app','query-disagreement','io']:
     f=SyntheticDevice();p=bootstrap();p['device']=f.plan['device'];f.plan=p
-    runner=b.Bootstrap(p,'synthetic','synthetic');runner.shell=f.shell;runner.installed=f.installed
+    runner=b.Bootstrap(p,'synthetic','synthetic');runner.shell=f.shell;runner.installed=f.installed;grant(runner,'install-bootstrap')
     runner.artifacts=lambda:None;runner.endpoint=lambda:None;runner.operator_receipt=lambda:None
     def after(frame):
      if len(frame.mutations)!=fault_at:return
@@ -99,3 +99,4 @@ class BootstrapGuards(unittest.TestCase):
   for p in [plan(),pilot(bootstrap(),{})]:
    with patch.object(g,'private_json',return_value=p),patch.object(sys,'argv',['bootstrap_runner.py','install-bootstrap','--plan','G_PLAN','--adb','G_ADB','--build-tools','G_TOOLS']),patch.object(g,'command',side_effect=AssertionError('Must not reach ADB')),contextlib.redirect_stdout(io.StringIO()):
     with self.assertRaises(SystemExit):b.main()
+

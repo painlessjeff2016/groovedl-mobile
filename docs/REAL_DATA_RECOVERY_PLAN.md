@@ -35,6 +35,9 @@ into an unreviewable storage rewrite. No milestone changes the public/live gate.
 
 ### R1 — typed inventory and legacy audit, with safe export
 
+Detailed proposal: [R1 inventory and safe audit export specification](REAL_DATA_RECOVERY_R1_SPEC.md).
+It remains a draft requiring independent scope/contract acceptance before runtime work.
+
 Add a read-only, account/origin/deployment/generation-scoped inventory model over
 B source archives and C/D resource evidence. Classify each item as proven,
 legacy-unproven, missing, corrupt, quarantined or foreign; retain unknown fields
